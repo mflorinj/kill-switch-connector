@@ -1,5 +1,5 @@
 export { canonicalJson, signingBytes, SIGNING_PREFIX, type Json } from './canonical.ts';
-export { b64url, fromB64url, kidOf, publicKeyFrom, signBytes, spkiDer, verifyBytes } from './keys.ts';
+export { b64url, fingerprintOf, fromB64url, kidOf, publicKeyFrom, signBytes, spkiDer, verifyBytes } from './keys.ts';
 export {
   parseEnvelope,
   parseSignedCommand,

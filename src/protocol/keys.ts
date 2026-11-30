@@ -46,3 +46,19 @@ export function verifyBytes(publicKey: KeyObject, bytes: Buffer, sig: string): b
     return false;
   }
 }
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+/**
+ * A key's fingerprint for people to compare (PROTOCOL.md §9.3): the first 60 bits of
+ * SHA-256(SPKI DER) as 12 base32 characters in groups of four, e.g. `K7QF-2MXA-9RTD`.
+ */
+export function fingerprintOf(key: KeyObject): string {
+  const h = createHash('sha256').update(spkiDer(key)).digest();
+  let bits = 0n;
+  for (let i = 0; i < 8; i++) bits = (bits << 8n) | BigInt(h[i] as number);
+  bits >>= 4n; // keep the first 60 bits
+  let out = '';
+  for (let i = 11; i >= 0; i--) out += BASE32[Number((bits >> BigInt(i * 5)) & 31n)];
+  return `${out.slice(0, 4)}-${out.slice(4, 8)}-${out.slice(8, 12)}`;
+}

@@ -1,6 +1,6 @@
-# Trying the connector on your own tenant (pilot, level 1 for one user)
+# Trying the connector on your own tenant (pilot, level 1)
 
-This is the first milestone of the connector: **level 1 (Restricted) for a single user**, enforced in
+The connector enforces **level 1 (Restricted)** for a single user and for the whole organisation in
 Microsoft 365, with the protocol's rules (tighten-only, two controllers to open) and report-only
 mode. The Azure deployment ("Deploy to Azure"), the setup page and the Kill-Switch app come later;
 until then you run one cycle at a time from Azure Cloud Shell, with your own sign-in.
@@ -86,3 +86,34 @@ KS_MODE=enforce node dist/scripts/run-once.js --state ks-state.json --commands c
 ```
 
 The state is in `ks-state.json` and the audit trail in `ks-state.json.audit.jsonl`.
+
+## 5. Level 1 for the whole organisation
+
+Organisation-wide level 1 switches on Conditional Access policies you have prepared. The connector
+never creates or edits a policy; it only changes its state, and only for the policies you list.
+
+1. Create a policy `Kill-Switch Level 1 (organisation)`, for example: all users; **exclude your
+   break-glass accounts**; grant: require a compliant or hybrid-joined device; session: sign-in
+   frequency 1 hour. Leave it in **Report-only** or **Off**.
+2. Settings:
+
+   ```bash
+   export KS_TENANT_LEVEL1_POLICY_IDS=<policy object id>
+   export KS_BREAK_GLASS_USER_IDS=<break-glass object id>[,<another>]
+   ```
+
+3. Sign with `--tenant-scope` instead of `--user …`.
+
+What the connector does:
+
+- Switches the policy **on** only if it excludes **every** break-glass account listed. Otherwise it
+  refuses and reports which account is missing.
+- Remembers the state the policy had (Report-only or Off) and puts it back when the level ends.
+- A policy that was already on before Kill-Switch is left on.
+- Never puts a break-glass account in the level-1 group, even if a command names one.
+
+**Pilot warning.** During the pilot you run every cycle yourself, signed in as you. A policy that
+blocks your own sign-in (for example, an unmanaged device) also blocks you from running the release.
+For the pilot, also exclude your own account from the organisation-wide policy, or use a milder
+policy (MFA and short sessions), and use `--expires-min`. In production the connector runs as a
+managed identity, which user Conditional Access policies do not apply to.

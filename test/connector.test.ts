@@ -11,6 +11,8 @@ import {
   TableStateStore,
   type CommandSource,
   type M365,
+  type PolicyInfo,
+  type PolicyState,
 } from '../src/connector/index.ts';
 import { fingerprintOf, kidOf, signBytes, signingBytes, spkiDer, type EnforcerConfig, type Json } from '../src/protocol/index.ts';
 
@@ -18,6 +20,8 @@ const T0 = Date.parse('2026-12-01T10:00:00.000Z');
 const GROUP = '0b7c2a1e-1111-4111-8111-111111111111';
 const ALICE = '5f2b6c1e-0000-4000-8000-000000000001';
 const BOB = '5f2b6c1e-0000-4000-8000-000000000002';
+const GLASS = '9e9e9e9e-0000-4000-8000-00000000b6a5';
+const POLICY = 'aa11bb22-0000-4000-8000-0000000000c1';
 
 const keypair = () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const platform = keypair();
@@ -41,7 +45,7 @@ function config(over: Partial<EnforcerConfig> = {}): EnforcerConfig {
 
 let seq = 0;
 function command(
-  o: { action?: 'raise' | 'release'; user?: string; tenant?: boolean; level: number; expiresAt?: string | null; now?: number },
+  o: { action?: 'raise' | 'release'; user?: string; group?: string; tenant?: boolean; level: number; expiresAt?: string | null; now?: number },
   signers: { kp: { privateKey: KeyObject; publicKey: KeyObject }; role: 'platform' | 'controller' }[],
 ) {
   const now = o.now ?? T0;
@@ -52,7 +56,7 @@ function command(
     enforcer: 'e1',
     seq,
     action: o.action ?? 'raise',
-    scope: o.tenant ? { type: 'tenant' } : { type: 'user', id: o.user ?? ALICE },
+    scope: o.tenant ? { type: 'tenant' } : o.group ? { type: 'group', id: o.group } : { type: 'user', id: o.user ?? ALICE },
     level: o.level,
     expiresAt: o.expiresAt ?? null,
     reason: 'test',
@@ -71,6 +75,21 @@ class FakeM365 implements M365 {
   members = new Set<string>();
   calls: string[] = [];
   failAdd = false;
+  failEnable = false;
+  policies = new Map<string, PolicyInfo>([
+    [POLICY, { id: POLICY, displayName: 'Kill-Switch Level 1 (organisation)', state: 'enabledForReportingButNotEnforced', excludeUsers: [GLASS] }],
+  ]);
+  async getPolicy(id: string): Promise<PolicyInfo> {
+    const p = this.policies.get(id);
+    if (!p) throw new Error('no such policy');
+    return { ...p, excludeUsers: [...p.excludeUsers] };
+  }
+  async setPolicyState(id: string, state: PolicyState): Promise<void> {
+    if (this.failEnable && state === 'enabled') throw new Error('graph down');
+    this.calls.push(`policy ${id} ${state}`);
+    const p = this.policies.get(id);
+    if (p) p.state = state;
+  }
   async listGroupUserIds(): Promise<Set<string>> {
     return new Set(this.members);
   }
@@ -102,7 +121,18 @@ function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config()) {
   const m365 = new FakeM365();
   const source = new Queue();
   let now = T0;
-  const run = () => runCycle({ config: cfg, mode, level1GroupId: GROUP, store, source, m365, now: () => now });
+  const run = () =>
+    runCycle({
+      config: cfg,
+      mode,
+      level1GroupId: GROUP,
+      tenantLevel1PolicyIds: [POLICY],
+      breakGlassUserIds: [GLASS],
+      store,
+      source,
+      m365,
+      now: () => now,
+    });
   return { store, m365, source, run, setNow: (t: number) => (now = t) };
 }
 
@@ -215,14 +245,99 @@ test('level 2 for a user gets the level-1 measures for now, revoked once, report
   assert.deepEqual(m365.calls.filter((c) => c.startsWith('revoke')), [`revoke ${ALICE}`]);
 });
 
-test('tenant scope is kept in the state and reported as not enforced yet', async () => {
+test('organisation-wide level 1 switches the policy on, and two controllers switch it back', async () => {
   const { store, m365, source, run } = setup();
+  source.items.push(command({ tenant: true, level: 1 }, [{ kp: platform, role: 'platform' }]));
+  let r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  assert.deepEqual(r.done.enabled, [POLICY]);
+  assert.equal(m365.policies.get(POLICY)?.state, 'enabled');
+  assert.deepEqual(stored(store).policies[POLICY].previous, 'enabledForReportingButNotEnforced');
+  r = await run();
+  assert.deepEqual(m365.calls, [`policy ${POLICY} enabled`], 'nothing more on the next cycle');
+  source.items.push(command({ tenant: true, action: 'release', level: 0 }, [{ kp: c1, role: 'controller' }, { kp: c2, role: 'controller' }]));
+  r = await run();
+  assert.deepEqual(r.done.restored, [POLICY]);
+  assert.equal(m365.policies.get(POLICY)?.state, 'enabledForReportingButNotEnforced', 'back to its own earlier state');
+  assert.deepEqual(stored(store).policies, {});
+});
+
+test('organisation-wide: the control plane alone cannot go above its limit', async () => {
+  const { m365, source, run } = setup();
+  source.items.push(command({ tenant: true, level: 2 }, [{ kp: platform, role: 'platform' }]));
+  const r = await run();
+  assert.equal(r.decisions[0]?.code, 'not_authorized');
+  assert.deepEqual(m365.calls, []);
+});
+
+test('a policy that does not exclude the break-glass account is never switched on', async () => {
+  const { m365, source, run } = setup();
+  m365.policies.get(POLICY)!.excludeUsers = [];
   source.items.push(command({ tenant: true, level: 1 }, [{ kp: c1, role: 'controller' }]));
   const r = await run();
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.tenant?.blocked, [{ id: POLICY, missing: [GLASS] }]);
+  assert.equal(m365.policies.get(POLICY)?.state, 'enabledForReportingButNotEnforced');
+});
+
+test('a policy already on, not by the connector, is left on when the level ends', async () => {
+  const { m365, source, run } = setup();
+  m365.policies.get(POLICY)!.state = 'enabled';
+  source.items.push(command({ tenant: true, level: 1 }, [{ kp: c1, role: 'controller' }]));
+  let r = await run();
+  assert.deepEqual(r.tenant?.unmanaged, [POLICY]);
+  source.items.push(command({ tenant: true, action: 'release', level: 0 }, [{ kp: c1, role: 'controller' }, { kp: c2, role: 'controller' }]));
+  r = await run();
+  assert.deepEqual(r.done.restored, []);
+  assert.equal(m365.policies.get(POLICY)?.state, 'enabled');
+});
+
+test('organisation-wide: recorded before switching on, retried after a failure', async () => {
+  const { store, m365, source, run } = setup();
+  m365.failEnable = true;
+  source.items.push(command({ tenant: true, level: 1 }, [{ kp: c1, role: 'controller' }]));
+  let r = await run();
+  assert.equal(r.ok, false);
+  assert.ok(stored(store).policies[POLICY], 'recorded as ours before the switch');
+  m365.failEnable = false;
+  r = await run();
+  assert.deepEqual(r.done.enabled, [POLICY]);
+  assert.equal(stored(store).policies[POLICY].previous, 'enabledForReportingButNotEnforced');
+});
+
+test('organisation-wide in report-only: nothing switched on', async () => {
+  const { m365, source, run } = setup('report-only');
+  source.items.push(command({ tenant: true, level: 1 }, [{ kp: c1, role: 'controller' }]));
+  const r = await run();
+  assert.deepEqual(r.tenant?.enable.map((p) => p.id), [POLICY]);
+  assert.deepEqual(m365.calls, []);
+});
+
+test('a lost state never switches a policy off', async () => {
+  const { store, m365, source, run } = setup();
+  source.items.push(command({ tenant: true, level: 1 }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  store.text = null;
+  const r = await run();
+  assert.deepEqual(r.done.restored, []);
+  assert.equal(m365.policies.get(POLICY)?.state, 'enabled');
+});
+
+test('a break-glass account is never put in the level-1 group', async () => {
+  const { m365, source, run } = setup();
+  source.items.push(command({ level: 1, user: GLASS }, [{ kp: c1, role: 'controller' }]));
+  const r = await run();
+  assert.deepEqual(r.plan?.protected, [GLASS]);
+  assert.deepEqual(m365.calls, []);
+});
+
+test('group scope is kept in the state and reported as not enforced yet', async () => {
+  const { store, m365, source, run } = setup();
+  source.items.push(command({ group: GROUP, level: 1 }, [{ kp: c1, role: 'controller' }]));
+  const r = await run();
   assert.equal(r.ok, true);
-  assert.deepEqual(r.plan?.unsupported, ['tenant']);
-  assert.ok(r.errors.includes('not enforced yet: tenant'));
-  assert.equal(stored(store).levels.tenant.level, 1);
+  assert.ok(r.errors.includes(`not enforced yet: group:${GROUP}`));
+  assert.equal(stored(store).levels[`group:${GROUP}`].level, 1);
   assert.deepEqual(m365.calls, []);
 });
 
@@ -315,6 +430,10 @@ test('Settings: report-only by default, strict values', () => {
   assert.throws(() => loadSettings({ ...env, KS_PLATFORM_MAX_LEVEL: '4' }, []), /MAX_LEVEL/);
   assert.throws(() => loadSettings({ ...env, KS_LEVEL1_GROUP_ID: 'x' }, []), /object id/);
   assert.throws(() => loadSettings({ ...env, KS_CONTROLLER_KEYS: 'abc' }, []), /P-256/);
+  assert.throws(() => loadSettings({ ...env, KS_TENANT_LEVEL1_POLICY_IDS: POLICY }, []), /break-glass/);
+  const t = loadSettings({ ...env, KS_TENANT_LEVEL1_POLICY_IDS: POLICY.toUpperCase(), KS_BREAK_GLASS_USER_IDS: GLASS }, []);
+  assert.deepEqual(t.tenantLevel1PolicyIds, [POLICY]);
+  assert.throws(() => loadSettings({ ...env, KS_BREAK_GLASS_USER_IDS: 'x' }, []), /object id/);
   const same = spkiDer(c1.publicKey).toString('base64url');
   assert.throws(() => loadSettings({ ...env, KS_CONTROLLER_KEYS: same }, [same]), /cannot be a platform key/);
 });
@@ -324,4 +443,18 @@ test('Fingerprint: 12 base32 characters in groups of four, stable per key', () =
   assert.match(f, /^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/);
   assert.equal(fingerprintOf(c1.publicKey), f);
   assert.notEqual(fingerprintOf(c2.publicKey), f);
+});
+
+test('Graph: reads a policy and only ever changes its state', async () => {
+  const { g, seen } = graphWith((_url, init) =>
+    init.method === 'GET'
+      ? Response.json({ id: POLICY, displayName: 'KS', state: 'disabled', conditions: { users: { excludeUsers: [GLASS.toUpperCase()] } } })
+      : new Response(null, { status: 204 }),
+  );
+  const p = await g.getPolicy(POLICY);
+  assert.deepEqual(p.excludeUsers, [GLASS]);
+  assert.equal(p.state, 'disabled');
+  await g.setPolicyState(POLICY, 'enabled');
+  const patch = seen.find((s) => s.method === 'PATCH');
+  assert.equal(patch?.url, `https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies/${POLICY}`);
 });

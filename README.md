@@ -1,6 +1,6 @@
 # Kill-Switch Connector
 
-**Status: first milestone (level 1 for single users). Not ready for production.**
+**Status: level 1 for users and the whole organisation. Not ready for production.**
 
 The Kill-Switch Connector is the open-source enforcer for [Kill-Switch](https://kill-switch.com): an
 emergency brake for an organisation's whole Microsoft 365, controlled from a phone.
@@ -45,7 +45,9 @@ Kill-Switch would switch on. Break-glass accounts are always excluded.
 | Level 1 for a single user (group + Conditional Access, sessions revoked) | Implemented, see [docs/PILOT.md](docs/PILOT.md) |
 | Report-only mode (default) | Implemented |
 | State and audit in your own storage account (Table Storage, managed identity) | Implemented |
-| Level 2 and 3, group and tenant scopes | Not yet: kept in the state and reported, not enforced |
+| Level 1 for the whole organisation (your Conditional Access policies switched on, break-glass checked) | Implemented |
+| Level 2 and 3 | Not yet: level 1 measures applied, reported as partial |
+| Group scopes | Not yet: kept in the state and reported, not enforced |
 | "Deploy to Azure" template, setup page, controller enrollment (§9) | Not yet |
 
 ## How a cycle works
@@ -55,13 +57,16 @@ Every 30 seconds ([src/connector/cycle.ts](src/connector/cycle.ts)):
 1. Load the state from your storage account. If it cannot be read, stop and change nothing.
 2. Fetch commands and decide each one with the protocol. Every decision goes to the audit table.
 3. Save the new state **before** enforcing it.
-4. Enforce what is in force (including levels that expired) and record what was done. The connector
-   only ever undoes its own work: a lost state never opens anything.
+4. Enforce what is in force (including levels that expired), recording what it is about to do
+   **before** doing it. The connector only ever undoes its own work: a lost state never opens
+   anything. A policy is only switched on if it excludes every break-glass account.
 
 ### Microsoft Graph permissions (application, on the managed identity)
 
 - `GroupMember.ReadWrite.All`: membership of the Kill-Switch groups.
 - `User.RevokeSessions.All`: sign a user out everywhere.
+- `Policy.Read.All` and `Policy.ReadWrite.ConditionalAccess`: read the Kill-Switch policies and
+  switch them on and off. The connector never creates, edits or deletes a policy's conditions.
 
 Every Graph request the connector can make is in [src/connector/graph.ts](src/connector/graph.ts).
 

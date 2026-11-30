@@ -1,6 +1,7 @@
 # Kill-Switch Protocol — v1 (draft)
 
-*Status: draft, 30 Nov 2026. Not yet implemented. Breaking changes are allowed until v1 is tagged.*
+*Status: draft, 30 Nov 2026. Reference implementation: [src/protocol](src/protocol); test vectors:
+[test-vectors/v1.json](test-vectors/v1.json). Breaking changes are allowed until v1 is tagged.*
 
 The Kill-Switch protocol lets a **control plane** (kill-switch.com) and an organisation's
 **controllers** (people with the Kill-Switch app) close an organisation's systems in steps, through an
@@ -70,13 +71,24 @@ A key is identified by `kid` = base64url(SHA-256(SubjectPublicKeyInfo DER)), fir
 }
 ```
 
-- `action`: `raise` or `release`. A `release` names the scope and the level it lowers **to**.
+- `action`: `raise` (to level 1–3) or `release` (to level 0–2). A `release` names the scope and the
+  level it lowers **to**, and never carries an `expiresAt`: an opened level does not close again by
+  itself.
 - `seq`: strictly increasing per enforcer, assigned by the control plane. The enforcer rejects a
-  `seq` it has seen or one lower than the highest it has executed (replay protection), and reports
-  gaps.
-- `notAfter`: at most 5 minutes after `issuedAt`. The enforcer rejects expired commands and those
-  issued more than 2 minutes in the future (clock skew).
+  `seq` not higher than its `lastSeq` (replay protection). `lastSeq` moves only when a command is
+  authorised (applied or no-op), so a forged or unauthorised command can never block later ones.
+  Gaps are allowed and reported.
+- `notAfter`: after `issuedAt`, and at most 5 minutes after it. The enforcer rejects a command past
+  `notAfter`, and one whose `issuedAt` is more than 2 minutes in the future (clock skew).
+- `expiresAt` (raise only): `null` or a time after `issuedAt`.
 - `reason`: a short machine code, never personal data or free text from a detector.
+
+**Strict format.** Exactly these fields, no others, at every level (`scope` too). `id`, `tenant` and
+`enforcer`: `[A-Za-z0-9_-]{1,80}`. Scope `id`: `[A-Za-z0-9._@-]{1,128}`. `seq`: a positive safe
+integer. `reason`: `[a-z0-9_]{1,40}`. `nonce`: 16 random bytes as base64url (22 characters).
+Timestamps: exactly the form `YYYY-MM-DDTHH:MM:SS.sssZ` (JavaScript `toISOString()`), a real date.
+Anything else rejects the whole command, so two implementations can never disagree about what was
+signed.
 
 **Canonical form:** the envelope serialised as JSON with keys sorted lexicographically at every level,
 no insignificant whitespace, UTF-8, `null` kept. Signatures are over the bytes
@@ -97,15 +109,19 @@ no insignificant whitespace, UTF-8, `null` kept. Signatures are over the bytes
 A controller signs on the device after biometric unlock, over exactly the same bytes. The app shows
 the envelope's scope, level and reason in plain language before signing.
 
+One to six signatures. `kid`: 22 base64url characters. The enforcer decides a key's role from **its
+own** key lists, not from `role`: a `role` that does not match rejects the command.
+
 ## 5. Enforcer rules
 
 For each command the enforcer:
 
 1. Checks `v`, `tenant`, `enforcer`, `notAfter`, `issuedAt` and `seq` (section 3). Any failure:
    reject, nothing changes.
-2. Verifies every signature against **its own** pinned and enrolled keys. Unknown `kid` or a bad
-   signature: reject the whole command.
-3. Counts valid signatures: `P` = control plane (0 or 1), `C` = distinct enrolled controllers.
+2. Verifies every signature against **its own** pinned and enrolled keys. One unknown `kid`, one
+   mismatching `role` or one bad signature rejects the whole command, even next to valid ones.
+3. Counts valid signatures: `P` = control plane (0 or 1, any of the pinned keys during a rotation),
+   `C` = distinct enrolled controllers (the same controller twice counts once).
 4. Applies the rule:
 
 | Command | Allowed when |
@@ -114,9 +130,26 @@ For each command the enforcer:
 | `raise` above `platformMaxLevel` | `C ≥ 1` (or `C ≥ 2` for tenant-wide level 3, if the organisation requires it) |
 | `release` (any lowering, including a shorter expiry) | `C ≥ 2` |
 
-5. A `raise` that would not tighten (same or lower level, shorter or equal expiry) is accepted as a
-   no-op and reported as such.
+5. A `raise` tightens when its level is higher than the level in force, or the same level with a
+   later expiry or no expiry over an expiring one. An expired level counts as 0. A `raise` that does
+   not tighten is a no-op. A `release` to a level not lower than the one in force is a no-op.
 6. Executes the enforcement for the new effective state, then reports the result (section 6).
+
+A rejected command never changes the state. Reject codes, in the order they are checked:
+
+| Code | Meaning |
+|---|---|
+| `bad_command` | The signed command's shape (fields, 1–6 signatures, formats) |
+| `bad_envelope` | The envelope breaks section 3 |
+| `wrong_target` | `tenant` or `enforcer` is not this enforcer's |
+| `bad_validity` | `notAfter` not after `issuedAt`, or more than 5 minutes after |
+| `not_yet_valid` | `issuedAt` more than 2 minutes in the future |
+| `expired` | Past `notAfter` |
+| `replay` | `seq` not higher than `lastSeq` |
+| `unknown_key` | A `kid` the enforcer does not know |
+| `role_mismatch` | `role` does not match the enforcer's own list for that key |
+| `bad_signature` | A signature does not verify over the canonical bytes |
+| `not_authorized` | Valid signatures, but not enough of them for this command |
 
 The enforcer's state (levels per scope, highest `seq`, enrolled keys, `platformMaxLevel`) is stored
 in the organisation's own environment. A lost or unreadable state is treated as "keep what is
@@ -143,11 +176,21 @@ authenticity never depends on the transport; it comes from the signatures.
 
 ## 8. Test vectors
 
-To be added with the reference implementation: keys, envelopes, canonical bytes, signatures, and the
-expected accept/reject decision for each rule in section 5.
+[test-vectors/v1.json](test-vectors/v1.json) holds test keys (P-256, **test only**, private keys
+included), an enforcer configuration, canonical-JSON examples, and self-contained cases: each has a
+starting state, a time, a signed command, and the expected decision (and reject code or next state).
+Every reject code has at least one case. The expected decisions are written by hand in
+[scripts/gen-vectors.ts](scripts/gen-vectors.ts), not computed by the implementation.
+
+ECDSA signatures are randomised, so another implementation checks **verification and decisions**
+against the vectors; for signing it checks that its own signatures verify with the published keys.
+
+Run the reference tests with `npm run check` (Node 22.6 or later).
 
 ## Open points before v1
 
 - Enrollment flow for controller keys in the enforcer (administrator approval UX).
 - Rotation and revocation of the control-plane key and of controller keys.
-- Whether `release` should carry the `seq` of the `raise` it reverses.
+- Per-controller limits (some controllers only for some groups or up to some level).
+- Settled for v1: a `release` does not reference the `raise` it reverses; it names a scope and a
+  lower level, so opening never depends on finding an old command.

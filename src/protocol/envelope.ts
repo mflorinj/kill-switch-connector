@@ -1,0 +1,140 @@
+/**
+ * The command envelope and the signed command (PROTOCOL.md §3–4), with a strict parser: unknown
+ * fields, wrong types or out-of-range values make the whole command invalid. A strict parser means
+ * two implementations can never disagree about what was signed.
+ */
+import type { Json } from './canonical.ts';
+
+export type Level = 0 | 1 | 2 | 3;
+export type Scope = { type: 'tenant' } | { type: 'group'; id: string } | { type: 'user'; id: string };
+export type Action = 'raise' | 'release';
+
+export interface Envelope {
+  v: 1;
+  id: string;
+  tenant: string;
+  enforcer: string;
+  seq: number;
+  action: Action;
+  scope: Scope;
+  level: Level;
+  expiresAt: string | null;
+  reason: string;
+  issuedAt: string;
+  notAfter: string;
+  nonce: string;
+}
+
+export type Role = 'platform' | 'controller';
+export interface Signature {
+  kid: string;
+  role: Role;
+  sig: string;
+}
+export interface SignedCommand {
+  envelope: Envelope;
+  signatures: Signature[];
+}
+
+/** Maximum signatures on one command (one platform + controllers). */
+export const MAX_SIGNATURES = 6;
+
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
+const SCOPE_ID = /^[A-Za-z0-9._@-]{1,128}$/;
+const REASON = /^[a-z0-9_]{1,40}$/;
+const NONCE = /^[A-Za-z0-9_-]{22}$/;
+const KID = /^[A-Za-z0-9_-]{22}$/;
+const SIG = /^[A-Za-z0-9_-]{8,100}$/;
+/** RFC 3339 in UTC with exactly millisecond precision, as Date.prototype.toISOString. */
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+const ENVELOPE_KEYS = ['action', 'enforcer', 'expiresAt', 'id', 'issuedAt', 'level', 'nonce', 'notAfter', 'reason', 'scope', 'seq', 'tenant', 'v'];
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function exactKeys(o: Record<string, unknown>, keys: string[]): boolean {
+  const got = Object.keys(o).sort();
+  const want = [...keys].sort();
+  return got.length === want.length && got.every((k, i) => k === want[i]);
+}
+
+/** Milliseconds since epoch for a protocol timestamp, or null when it is not one. */
+export function parseTime(s: unknown): number | null {
+  if (typeof s !== 'string' || !TIME.test(s)) return null;
+  const ms = Date.parse(s);
+  // Reject impossible dates (Date.parse rolls 2026-02-30 over; toISOString would differ).
+  return Number.isFinite(ms) && new Date(ms).toISOString() === s ? ms : null;
+}
+
+function parseScope(v: unknown): Scope | null {
+  if (!isObject(v)) return null;
+  if (v.type === 'tenant') return exactKeys(v, ['type']) ? { type: 'tenant' } : null;
+  if ((v.type === 'group' || v.type === 'user') && exactKeys(v, ['id', 'type']) && typeof v.id === 'string' && SCOPE_ID.test(v.id)) {
+    return { type: v.type, id: v.id };
+  }
+  return null;
+}
+
+/** The envelope, or null when anything about it is not exactly as PROTOCOL.md §3 says. */
+export function parseEnvelope(v: unknown): Envelope | null {
+  if (!isObject(v) || !exactKeys(v, ENVELOPE_KEYS)) return null;
+  if (v.v !== 1) return null;
+  for (const k of ['id', 'tenant', 'enforcer'] as const) if (typeof v[k] !== 'string' || !ID.test(v[k] as string)) return null;
+  if (typeof v.seq !== 'number' || !Number.isSafeInteger(v.seq) || v.seq < 1) return null;
+  if (v.action !== 'raise' && v.action !== 'release') return null;
+  const scope = parseScope(v.scope);
+  if (!scope) return null;
+  if (typeof v.level !== 'number' || !Number.isInteger(v.level)) return null;
+  // raise to 1–3; release (lower) to 0–2.
+  if (v.action === 'raise' ? v.level < 1 || v.level > 3 : v.level < 0 || v.level > 2) return null;
+  if (typeof v.reason !== 'string' || !REASON.test(v.reason)) return null;
+  if (typeof v.nonce !== 'string' || !NONCE.test(v.nonce)) return null;
+  const issued = parseTime(v.issuedAt);
+  const notAfter = parseTime(v.notAfter);
+  if (issued === null || notAfter === null) return null;
+  if (v.expiresAt !== null) {
+    if (v.action === 'release') return null; // an opened level never expires back to closed
+    const exp = parseTime(v.expiresAt);
+    if (exp === null || exp <= issued) return null;
+  }
+  return {
+    v: 1,
+    id: v.id as string,
+    tenant: v.tenant as string,
+    enforcer: v.enforcer as string,
+    seq: v.seq,
+    action: v.action,
+    scope,
+    level: v.level as Level,
+    expiresAt: v.expiresAt as string | null,
+    reason: v.reason,
+    issuedAt: v.issuedAt as string,
+    notAfter: v.notAfter as string,
+    nonce: v.nonce,
+  };
+}
+
+/** The signed command, or null when its shape is wrong (the envelope is parsed separately). */
+export function parseSignedCommand(v: unknown): { envelope: unknown; signatures: Signature[] } | null {
+  if (!isObject(v) || !exactKeys(v, ['envelope', 'signatures']) || !Array.isArray(v.signatures)) return null;
+  if (v.signatures.length < 1 || v.signatures.length > MAX_SIGNATURES) return null;
+  const signatures: Signature[] = [];
+  for (const s of v.signatures) {
+    if (!isObject(s) || !exactKeys(s, ['kid', 'role', 'sig'])) return null;
+    if (typeof s.kid !== 'string' || !KID.test(s.kid)) return null;
+    if (s.role !== 'platform' && s.role !== 'controller') return null;
+    if (typeof s.sig !== 'string' || !SIG.test(s.sig)) return null;
+    signatures.push({ kid: s.kid, role: s.role, sig: s.sig });
+  }
+  return { envelope: v.envelope, signatures };
+}
+
+export function scopeKey(scope: Scope): string {
+  return scope.type === 'tenant' ? 'tenant' : `${scope.type}:${scope.id}`;
+}
+
+export function envelopeJson(e: Envelope): Json {
+  return e as unknown as Json;
+}

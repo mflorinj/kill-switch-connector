@@ -16,6 +16,8 @@
  *                                  a policy is only switched on if it excludes all of them.
  * KS_STATE_ENDPOINT                https://<account>.table.core.windows.net
  * KS_CONTROL_PLANE_URL             https://… (optional until the control plane exists)
+ * KS_COMMANDS_BLOB_URL             pilot before the control plane: a blob with signed commands,
+ *                                  read with the managed identity
  * KS_COMMANDS_FILE                 local runs only: a JSON file of signed commands
  */
 import type { KeyObject } from 'node:crypto';
@@ -33,6 +35,7 @@ export interface ConnectorSettings {
   stateEndpoint?: string;
   controlPlaneUrl?: string;
   commandsFile?: string;
+  commandsBlobUrl?: string;
 }
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -105,5 +108,6 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
     stateEndpoint: env.KS_STATE_ENDPOINT?.trim() || undefined,
     controlPlaneUrl: env.KS_CONTROL_PLANE_URL?.trim() || undefined,
     commandsFile: env.KS_COMMANDS_FILE?.trim() || undefined,
+    commandsBlobUrl: env.KS_COMMANDS_BLOB_URL?.trim() || undefined,
   };
 }

@@ -6,3 +6,4 @@ export { FileCommandSource, HttpCommandSource, type CommandSource } from './sour
 export { ConflictError, emptyState, FileStateStore, MemoryStateStore, parseState, type ConnectorState, type PolicyState, type StateStore } from './state.ts';
 export { TableStateStore } from './table-store.ts';
 export { AzureCliTokens, ManagedIdentityTokens, type TokenProvider } from './tokens.ts';
+export { BlobCommandSource } from './blob-source.ts';

@@ -261,7 +261,7 @@ a key of its own; the approval keeps the decision with the organisation.
 ## Open points before v1
 
 - Pairing and enrollment (§9): draft; test vectors for enrollment requests to be added.
-- Whether the enforcer should also be able to run without any inbound setup page.
+- Settled: enrollment uses the setup page (§9.2); test mode before enforcing defaults to one week.
 - Per-controller limits (some controllers only for some groups or up to some level).
 - Settled for v1: a `release` does not reference the `raise` it reverses; it names a scope and a
   lower level, so opening never depends on finding an old command.

@@ -33,7 +33,9 @@ Kill-Switch would switch on. Break-glass accounts are always excluded.
 
 - [PROTOCOL.md](PROTOCOL.md): commands, signatures and the rules the connector enforces.
 - Azure Function (TypeScript) with a managed identity: no secrets stored.
-- Outbound only: the connector polls the control plane; no inbound ports.
+- Commands are fetched outbound only: the connector polls the control plane. Its only inbound
+  surface is a setup page behind sign-in with your own Entra ID ([PROTOCOL.md §9](PROTOCOL.md)),
+  which you can switch off.
 
 ## Development
 

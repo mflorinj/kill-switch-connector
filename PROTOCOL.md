@@ -171,7 +171,7 @@ availability, the levels already in force stay in force).
 ## 7. Transport
 
 Enforcer-initiated, outbound only: the enforcer polls the control plane over HTTPS (TLS 1.3) for
-commands newer than its `seq`. No inbound ports in the organisation's environment. Command
+commands newer than its `seq`. No inbound ports are needed for commands (the setup page in §9.2 is separate and can be switched off). Command
 authenticity never depends on the transport; it comes from the signatures.
 
 ## 8. Test vectors
@@ -187,10 +187,81 @@ against the vectors; for signing it checks that its own signatures verify with t
 
 Run the reference tests with `npm run check` (Node 22.6 or later).
 
+## 9. Pairing and enrollment (draft)
+
+Setting up must not give the control plane any power it does not already have under §5. Every trust
+decision is made **in the enforcer**, by the organisation's administrator.
+
+### 9.1 Where the control-plane key comes from
+
+The control plane's public keys are **built into the enforcer release** (published and signed in this
+repository), not passed as a deployment parameter by the control plane. A compromised control plane
+therefore cannot pin a key of its own choosing at install. Adding or rotating a control-plane key
+requires a new public release (see §9.6).
+
+### 9.2 Setup page
+
+The enforcer serves one small setup page in the organisation's own environment, behind sign-in with
+the organisation's own identity provider (for Microsoft 365: Entra ID, the organisation's tenant
+only) and an administrator role (`KillSwitch.Admin`). It is the enforcer's only inbound surface;
+commands are still fetched outbound only (§7). The page can be switched off between setups.
+
+### 9.3 Fingerprints
+
+A key is shown to people as a **fingerprint**: the first 60 bits of SHA-256(SubjectPublicKeyInfo DER),
+as 12 characters of RFC 4648 base32 in groups of four (for example `K7QF-2MXA-9RTD`). Two screens that
+show the same fingerprint show the same key. A fingerprint is for comparison by people only; the
+protocol itself identifies keys by `kid` (§2).
+
+### 9.4 Pairing an enforcer with the control plane
+
+1. At install the enforcer creates its own P-256 key (for Microsoft 365: in the organisation's Key
+   Vault, non-exportable). It signs status and heartbeats (§6).
+2. The control plane shows the administrator a one-time **pairing code** (valid 10 minutes).
+3. The administrator enters the code on the setup page. The enforcer sends the code and its public
+   key to the control plane, outbound.
+4. Both the control plane and the setup page show the enforcer key's fingerprint. The administrator
+   confirms they match.
+
+Pairing only tells the control plane where to deliver commands and whose heartbeats to expect. It
+grants nothing: the enforcer still accepts only what §5 allows.
+
+### 9.5 Enrolling a controller
+
+1. On the setup page the administrator chooses **Add controller** and the person (a user in the
+   organisation's directory). The page shows a QR code with the enforcer id and a one-time
+   enrollment nonce (valid 10 minutes).
+2. The controller scans it in the Kill-Switch app. The app creates a P-256 key in the Secure Enclave
+   and signs an enrollment request:
+
+   ```json
+   { "v": 1, "type": "enroll", "enforcer": "…", "nonce": "…", "subject": "<directory user id>",
+     "spki": "<base64url SubjectPublicKeyInfo DER>", "issuedAt": "…" }
+   ```
+
+   signed over the bytes `"KS-ENROLL-v1\n" + canonical(request)` with the new key (proof of
+   possession). The request may travel through the control plane, which only relays it.
+3. The enforcer verifies the signature and the nonce (unused, unexpired, issued for this subject),
+   and the setup page shows the key's fingerprint. The app shows the same fingerprint.
+4. The administrator compares them and **approves** on the setup page. Only then is the key added
+   to the enforcer's own list, with its role `controller`.
+
+The nonce stops replays; the fingerprint comparison stops a relaying control plane from swapping in
+a key of its own; the approval keeps the decision with the organisation.
+
+### 9.6 Removal and rotation
+
+- **Remove a controller** (lost phone, person leaves): the administrator removes the key on the
+  setup page. It takes effect at once and needs no other signature.
+- **Rotate a controller key**: enroll the new key (§9.5), then remove the old one.
+- **Rotate a control-plane key**: a new enforcer release adds the new key next to the old; a later
+  release removes the old one. An enforcer with automatic updates takes only releases that have been
+  public for at least 7 days, so a new key can never arrive faster than people can review it.
+
 ## Open points before v1
 
-- Enrollment flow for controller keys in the enforcer (administrator approval UX).
-- Rotation and revocation of the control-plane key and of controller keys.
+- Pairing and enrollment (§9): draft; test vectors for enrollment requests to be added.
+- Settled: enrollment uses the setup page (§9.2); test mode before enforcing defaults to one week.
 - Per-controller limits (some controllers only for some groups or up to some level).
 - Settled for v1: a `release` does not reference the `raise` it reverses; it names a scope and a
   lower level, so opening never depends on finding an old command.

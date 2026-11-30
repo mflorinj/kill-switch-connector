@@ -48,7 +48,8 @@ Kill-Switch would switch on. Break-glass accounts are always excluded.
 | Level 1 for the whole organisation (your Conditional Access policies switched on, break-glass checked) | Implemented |
 | Level 2 and 3 | Not yet: level 1 measures applied, reported as partial |
 | Group scopes | Not yet: kept in the state and reported, not enforced |
-| "Deploy to Azure" template, setup page, controller enrollment (§9) | Not yet |
+| Azure deployment ([infra/main.bicep](infra/main.bicep), [docs/DEPLOY.md](docs/DEPLOY.md)) | Implemented; "Deploy to Azure" button with public releases |
+| Setup page, controller enrollment (§9), heartbeat to the control plane | Not yet |
 
 ## How a cycle works
 

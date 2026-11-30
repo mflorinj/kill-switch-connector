@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, type KeyObject } from 'node:crypto';
 import { test } from 'node:test';
 import {
+  BlobCommandSource,
   ConflictError,
   GraphClient,
   HttpCommandSource,
@@ -457,4 +458,18 @@ test('Graph: reads a policy and only ever changes its state', async () => {
   await g.setPolicyState(POLICY, 'enabled');
   const patch = seen.find((s) => s.method === 'PATCH');
   assert.equal(patch?.url, `https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies/${POLICY}`);
+});
+
+test('Commands blob: managed identity, no SAS, 404 is no commands', async () => {
+  assert.throws(() => new BlobCommandSource('https://acct.blob.core.windows.net/c/x.json?sig=abc', { token: async () => 't' }), /SAS/);
+  assert.throws(() => new BlobCommandSource('https://evil.example/c/x.json', { token: async () => 't' }), /blob.core.windows.net/);
+  let auth = '';
+  const src = new BlobCommandSource('https://acct.blob.core.windows.net/commands/commands.json', { token: async () => 'tok' }, async (_u, init) => {
+    auth = String((init.headers as Record<string, string>).Authorization);
+    return new Response('[{"a":1}]');
+  });
+  assert.deepEqual(await src.fetch(), [{ a: 1 }]);
+  assert.equal(auth, 'Bearer tok');
+  const missing = new BlobCommandSource('https://acct.blob.core.windows.net/commands/commands.json', { token: async () => 'tok' }, async () => new Response('', { status: 404 }));
+  assert.deepEqual(await missing.fetch(), []);
 });

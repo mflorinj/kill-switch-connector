@@ -4,6 +4,7 @@
  */
 import { app, type InvocationContext, type Timer } from '@azure/functions';
 import {
+  BlobCommandSource,
   FileCommandSource,
   GraphClient,
   HttpCommandSource,
@@ -20,9 +21,11 @@ if (!settings.stateEndpoint) throw new Error('missing setting KS_STATE_ENDPOINT'
 const store = new TableStateStore(settings.stateEndpoint, settings.config.enforcer, tokens);
 const source: CommandSource = settings.controlPlaneUrl
   ? new HttpCommandSource(settings.controlPlaneUrl, settings.config.enforcer)
-  : settings.commandsFile
-    ? new FileCommandSource(settings.commandsFile)
-    : { fetch: async () => [] };
+  : settings.commandsBlobUrl
+    ? new BlobCommandSource(settings.commandsBlobUrl, tokens)
+    : settings.commandsFile
+      ? new FileCommandSource(settings.commandsFile)
+      : { fetch: async () => [] };
 const m365 = new GraphClient(tokens);
 
 app.timer('cycle', {

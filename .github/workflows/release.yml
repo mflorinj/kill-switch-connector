@@ -1,0 +1,38 @@
+name: release
+
+# A tag vX.Y.Z publishes connector.zip and azuredeploy.json (the compiled Bicep template) as a
+# GitHub release, with their SHA-256 in the release notes.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: bash scripts/package.sh connector.zip
+      - run: |
+          az bicep install
+          az bicep build --file infra/main.bicep --outfile azuredeploy.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          {
+            echo "SHA-256:"
+            echo '```'
+            sha256sum connector.zip azuredeploy.json
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" connector.zip azuredeploy.json --title "$TAG" --notes-file notes.md --verify-tag

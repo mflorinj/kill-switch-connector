@@ -19,3 +19,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and lint the Bicep template
+        run: |
+          az bicep install
+          az bicep build --file infra/main.bicep --outfile azuredeploy.json
+          az bicep lint --file infra/main.bicep
+      - name: Check the grant script
+        run: bash -n infra/grant-graph-permissions.sh
+      - name: Package
+        run: bash scripts/package.sh connector.zip

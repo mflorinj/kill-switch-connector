@@ -1,0 +1,1697 @@
+{
+  "description": "Kill-Switch protocol v1 test vectors (PROTOCOL.md §8). Private keys are TEST KEYS ONLY.",
+  "protocol": 1,
+  "signingPrefix": "KS-CMD-v1\\n",
+  "keys": {
+    "platform": {
+      "kid": "blqmdQsAqEaof_b6VaHCz5",
+      "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6rwYBRZ4R0fX-z20gohA2s2F267AP4_XnPSR-zRqr5-BeO3SV9o5IfH0t0XPNiiXiZUBDlflHZ1qZb7s9K9gJA",
+      "privateKeyPkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgIzTEcaCWynbcAIdw505s2l51E4iz_WdOXl4re4sMXEuhRANCAATqvBgFFnhHR9f7PbSCiEDazYXbrsA_j9ec9JH7NGqvn4F47dJX2jkh8fS3Rc82KJeJlQEOV-UdnWplvuz0r2Ak"
+    },
+    "platform2": {
+      "kid": "Vd4y-efZ07W16CGXn-DLeh",
+      "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAES-aRJQTDbHPS14Y3NhG8ZH5osI3KSV0PJBZfEOFNshi186SeTWu6mQ1cXNl0hiloEYy675WRUvI1X-_6S4GeFA",
+      "privateKeyPkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgCDp7IRAAwW5qfbIE8swx-Wqx9XwU59cXkjNZg8J7puqhRANCAARL5pElBMNsc9LXhjc2EbxkfmiwjcpJXQ8kFl8Q4U2yGLXzpJ5Na7qZDVxc2XSGKWgRjLrvlZFS8jVf7_pLgZ4U"
+    },
+    "controllerA": {
+      "kid": "50eX7etRdoxSXcivlBOhRu",
+      "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiDlGSEj3_BJgU2Q9JGXmYTH0w0BXvXqS33Z_Zr3B9wvt5S4PXM2PXxk_Hw2fr_mrfhij24HxdYZi4o0UQjNPFQ",
+      "privateKeyPkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgH_druAekiLqWevaWZpf--0UgTjJKU-ON1TT2E4CeOVChRANCAASIOUZISPf8EmBTZD0kZeZhMfTDQFe9epLfdn9mvcH3C-3lLg9czY9fGT8fDZ-v-at-GKPbgfF1hmLijRRCM08V"
+    },
+    "controllerB": {
+      "kid": "ovney4IT89A1qCpmTZ0XRs",
+      "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1UIzoCl6EBob06fV6xx4GxpgsdfacAXP7zSy8RJKqsILmCQi0IOyZtEjRDaQpadleDjQMBaO-X53iikkSdlXdg",
+      "privateKeyPkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgEwHR3cgMlxtPqeqIRALRqehLKBxVZmbsrO5oiHvXcC-hRANCAATVQjOgKXoQGhvTp9XrHHgbGmCx19pwBc_vNLLxEkqqwguYJCLQg7Jm0SNENpClp2V4ONAwFo75fneKKSRJ2Vd2"
+    },
+    "controllerC": {
+      "kid": "dalGqfaM_oiMVzm9irb9j6",
+      "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2-CLhdWWlxe4VK-ZOGen5x4E3b4z4wo564MDKnz3lQtJdA9SIPlovS3HAeZxF1z5YVsL61Dggv1-0KHRdySP9g",
+      "privateKeyPkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgo1P3D-WBhdJea8ciV4o_iWlWAFsEqemPUuFrt_HFzMehRANCAATb4IuF1ZaXF7hUr5k4Z6fnHgTdvjPjCjnrgwMqfPeVC0l0D1Ig-Wi9LccB5nEXXPlhWwvrUOCC_X7QodF3JI_2"
+    },
+    "outsider": {
+      "kid": "oMwQMS53XpF5YFdAnH2U5b",
+      "publicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEhHmO2t4CmOvf3yoBHsL4VzhwcwxKCdcXjomxT_-dyi26-M2-_d8LsN4UZGS4kgCPEXqTCAKkvXmmkyyMD1wrCg",
+      "privateKeyPkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg-eQv_9EXEhuW3A3c_fDuFa7-VzdV-HwB-trR2_RdFT2hRANCAASEeY7a3gKY69_fKgEewvhXOHBzDEoJ1xeOibFP_53KLbr4zb793wuw3hRkZLiSAI8RepMIAqS9eaaTLIwPXCsK"
+    }
+  },
+  "config": {
+    "tenant": "org_vectors",
+    "enforcer": "enf_vectors",
+    "platformKeys": [
+      "platform",
+      "platform2"
+    ],
+    "controllerKeys": [
+      "controllerA",
+      "controllerB",
+      "controllerC"
+    ],
+    "platformMaxLevel": 1,
+    "requireTwoForTenantLockdown": true
+  },
+  "canonical": [
+    {
+      "input": {
+        "b": 2,
+        "a": [
+          3,
+          {
+            "d": null,
+            "c": true
+          }
+        ],
+        "é": "ø"
+      },
+      "output": "{\"a\":[3,{\"c\":true,\"d\":null}],\"b\":2,\"é\":\"ø\"}"
+    },
+    {
+      "input": {
+        "scope": {
+          "type": "user",
+          "id": "x"
+        },
+        "level": 1
+      },
+      "output": "{\"level\":1,\"scope\":{\"id\":\"x\",\"type\":\"user\"}}"
+    }
+  ],
+  "cases": [
+    {
+      "name": "platform-raise-user-1",
+      "description": "The control plane alone may raise a user to level 1 (= platformMaxLevel).",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0001",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAwMQ"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEYCIQCe8EQjraNUkGhdcPdoRrak_Ch7Pu8qd7bnsttuG6x0kwIhAPqmDQduVKhWZaMOWdCDZWplbRygN1sUS2s1fGlzJGS3"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 1,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "platform2-rotation",
+      "description": "A second pinned control-plane key (rotation) is accepted.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0002",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAwMg"
+        },
+        "signatures": [
+          {
+            "kid": "Vd4y-efZ07W16CGXn-DLeh",
+            "role": "platform",
+            "sig": "MEYCIQCOvmORaP2FK5_tZyNFAS-aDS-wfTe1y-moIJ1fE_sahwIhAINvRAK3aS7m02XJWzBwqvCmWx6aezYueTyDyaSj9V9D"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 1,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "platform-raise-tenant-1-expiry",
+      "description": "Tenant-wide level 1 with an expiry.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0003",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "tenant"
+          },
+          "level": 1,
+          "expiresAt": "2026-12-01T14:00:00.000Z",
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAwMw"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIEET0CK4736zIjYuHmLsIs2C1wlc_Ora2oDUdWgaJeAJAiEAxJKOziirIhLnXEPVItNoy0f97o7Xbzl0ZpQgRPTRa0A"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "tenant": {
+              "level": 1,
+              "expiresAt": "2026-12-01T14:00:00.000Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "controller-raise-user-2",
+      "description": "One controller may raise above platformMaxLevel.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0004",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 2,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAwNA"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEQCIF6R0mT42sijWV08tUIvzTUv4kBAmjNQQsdVotoIiHo-AiAT-SkUtMaoBY0iIwPeHGHmR70qGqKcUfYi_0PQNUkicQ"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 2,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "platform-plus-controller-group-3",
+      "description": "Group level 3 with one controller (two are only required tenant-wide).",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0005",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "group",
+            "id": "grp-finance"
+          },
+          "level": 3,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAwNQ"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEYCIQCRhzl_CQE50uZVuPKQH-KUURZmED1F-MX93XBsbWK8IQIhAJAb_ZmaPN056tzO12mqLcIg5wpHF3FFgHp-4uuzlo9z"
+          },
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEYCIQC0Pem_RWElFMb3iatwffxeX8_61YOaRyVZHsiUsf1bWwIhAMg53ubmINOrmd9-XIgGQAv4aTrInEwWBQFooGvJOBUr"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "group:grp-finance": {
+              "level": 3,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "two-controllers-tenant-3",
+      "description": "Tenant-wide lockdown with two controllers.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0006",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "tenant"
+          },
+          "level": 3,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAwNg"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEUCIQDKh-sBGVMe7fgylqH3xEnJqbgbl7WloaNhANHfnx6_nwIgXCcXw1qYlO3MPyZXiwrwbWQ04FQIzFqsWz3uJh58ly4"
+          },
+          {
+            "kid": "ovney4IT89A1qCpmTZ0XRs",
+            "role": "controller",
+            "sig": "MEUCIHxVV-aosLURhzT8dpU4cAHZu5RauLbPJBMXAT30ePKKAiEAhGzhpzBAwUp34ToAwyOFl-hbtVtcLAB1X1oyRYgG_eA"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "tenant": {
+              "level": 3,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "release-two-controllers",
+      "description": "Opening takes two controllers.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 2,
+            "expiresAt": null
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0007",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "release",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 0,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAwNw"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEQCIFk39Ip8htRzkBslpWG0CEOk3I29TQ8cVwxMDsN-bg5qAiB3Ja-nbJwwq9i70dDPqPPWkbRwwH5vRJ8BqZWqC24GDA"
+          },
+          {
+            "kid": "ovney4IT89A1qCpmTZ0XRs",
+            "role": "controller",
+            "sig": "MEQCIFoIGxE441FhkfZzzrCKjeqFeoB5SyXIi1b-etRWtBT7AiB3GeOrd4NR2RhcwLMlQ3IEK5eBVCR-TSgV73z8dOJXow"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {}
+        }
+      }
+    },
+    {
+      "name": "release-partial",
+      "description": "Lowering from 2 to 1 is a release and takes two controllers.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 2,
+            "expiresAt": null
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0008",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "release",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAwOA"
+        },
+        "signatures": [
+          {
+            "kid": "ovney4IT89A1qCpmTZ0XRs",
+            "role": "controller",
+            "sig": "MEYCIQDTDqteFKWFHMEmyrWvR7Y5Eu0SpGl9ej8WUTxw_2q3NgIhAJZbyMuKjyWI_umaPJ59_oCcLCHgabbE6zPnAkNxaITM"
+          },
+          {
+            "kid": "dalGqfaM_oiMVzm9irb9j6",
+            "role": "controller",
+            "sig": "MEUCIQD8E5NE93FDcrxvlOe0S3CKXX31dBxP-xty4D_xHiKe3QIgbffG8FkIHlLMmyvFMo6ryhO9TGoY9oubM5zrrhhqwk8"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 1,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "key-order-irrelevant",
+      "description": "The signature covers the canonical form, so key order in transit does not matter.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEYCIQCc_G9n3i--oQHaFR-6284lnfduuXzWqP_GM8xKiZh9bQIhAKIT7UqCdqxBGxFYj8CMrMjztCsBYgNbcNkZYZf5qpbO"
+          }
+        ],
+        "envelope": {
+          "nonce": "dmVjdG9yLW5vbmNlLTAwOQ",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "reason": "risky_user",
+          "expiresAt": null,
+          "level": 1,
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "action": "raise",
+          "seq": 10,
+          "enforcer": "enf_vectors",
+          "tenant": "org_vectors",
+          "id": "cmd_0009",
+          "v": 1
+        }
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 1,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "raise-not-tightening",
+      "description": "Raising to the level already in force without expiry is a no-op.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 2,
+            "expiresAt": null
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0010",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 2,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxMA"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEQCIFI4tpkiLFlrKal98VaO1so2KMy8jKHlkZyBfvdQoFabAiAWVUtl9lUewm4tNzLFLAMkee9FAwxNID0UhCWRzbykzA"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "noop",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 2,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "raise-extends-expiry",
+      "description": "Same level, later expiry: tightens.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 1,
+            "expiresAt": "2026-12-01T13:00:00.000Z"
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0011",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": "2026-12-01T14:00:00.000Z",
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxMQ"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIGyKBBS1A7cKAZjgpoWCtK8dzMb-efn5CgAelpodvYUYAiEA5qTj_nmVSqIoGjNI15eKjW7ihzLAKDrbiFeNWR2EfOc"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 1,
+              "expiresAt": "2026-12-01T14:00:00.000Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "raise-shorter-expiry",
+      "description": "Same level, earlier expiry: not a tightening, so a no-op (shortening is opening).",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 1,
+            "expiresAt": "2026-12-01T13:00:00.000Z"
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0012",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": "2026-12-01T12:10:00.000Z",
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxMg"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEQCIAQJAj55OF2qsEl5nW7mmlnHETwyXPBBOnLw4xn4duKSAiA5927XI-grlvRBmgo0fqnlAkMzGcV_bNXTTDiHWKVZ-w"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "noop",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 1,
+              "expiresAt": "2026-12-01T13:00:00.000Z"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "raise-permanent",
+      "description": "Same level, no expiry over an expiring level: tightens.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 1,
+            "expiresAt": "2026-12-01T13:00:00.000Z"
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0013",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxMw"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIFpk1pNpBqP-YhS8IZRXEbfvp5g2tDtYLCDaz58yTk0WAiEAkwHM3XF5_LQMsHA_NleMAhnEWnwLN3OOn2PW50eT8gQ"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 1,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "expired-counts-as-zero",
+      "description": "An expired level counts as 0, so level 1 tightens it.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 3,
+            "expiresAt": "2026-12-01T11:59:00.000Z"
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0014",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxNA"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCICwg-mnHhJrXQxHzT7DRfFAg9s5k5cq8f95RWbzqWrDMAiEAkbY_Ng1uwNJzuD2eGi5i9bN_Wolx7Nvg1A3sPXV_zf4"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "applied",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 1,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "release-not-lower",
+      "description": "Releasing to a level that is not lower than the one in force is a no-op.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 2,
+            "expiresAt": null
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0015",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "release",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 2,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxNQ"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEUCIGVsupQhQo9tBCdfVTHNVpmg-7zSEsRwX4aTpPWiGLW_AiEAm1D1wcR18sQ1WkczsgucAyUmScRsJqMG22JEibz19iE"
+          },
+          {
+            "kid": "ovney4IT89A1qCpmTZ0XRs",
+            "role": "controller",
+            "sig": "MEYCIQCAwT5iaD7_HzwI7Q6qQqWff0wXCQexin33LfmvredjugIhAORdvskHAy5kUJzLOEvZ1N-JDg5bSQtv7pwFsuh4eChQ"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "noop",
+        "state": {
+          "lastSeq": 10,
+          "levels": {
+            "user:11111111-2222-3333-4444-555555555555": {
+              "level": 2,
+              "expiresAt": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "platform-above-max",
+      "description": "The control plane alone cannot go above platformMaxLevel.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0016",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 2,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxNg"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIQDPF4MQonKu-7SuhX1FBMKjOokvR4fAmsF4OqZydsPG5gIgZRcBOUrUJEhNmBvH2-gKE4jb6saIsr_oy8PqHjXeub4"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "not_authorized"
+      }
+    },
+    {
+      "name": "tenant-3-one-controller",
+      "description": "Tenant-wide lockdown needs two controllers (requireTwoForTenantLockdown).",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0017",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "tenant"
+          },
+          "level": 3,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxNw"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIQCLoprNUcgYAr6J0R_cV2VbeOzNUT3NtkB7vDkjHvJB6QIgJvN6Kc3B8vGG_j076kouG94G7y-0vq7DNvzpcuIjx_8"
+          },
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEYCIQDJXZ_CAkbLcjktY9cIJPMpdoMmM2a-Is8Uf4bt8Qq41QIhAJQyMkSym7q4fTgyyU-51zp74G9-3vbJbf9jcMHJ8RB0"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "not_authorized"
+      }
+    },
+    {
+      "name": "release-one-controller",
+      "description": "One controller cannot open.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 2,
+            "expiresAt": null
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0018",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "release",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 0,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxOA"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEQCID5GIzgSnNBvdRTpCDPy6G96zqKTc_MAnIh_DZyY5A9mAiBQbrtM5JXZcscSh9XvqOkOUYwwwYSv-hUHGeMHsquKuA"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "not_authorized"
+      }
+    },
+    {
+      "name": "release-platform-plus-one",
+      "description": "The control plane never counts towards opening.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 2,
+            "expiresAt": null
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0019",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "release",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 0,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAxOQ"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEQCIGRmL07pAadLC_b916sR36asMDMFbUUOZwdty5e87LC0AiBniYAiMd29XRmEeJoqY4q9lBWXw2yJ7IOWOZHe748dow"
+          },
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEYCIQCRySKGUmG2uqdedO0HAwI1QvfaZTJQ9Moy2u93bP8eaQIhAOiszrtlg7NYMBy9IIwwPc1vmNmlwN5FPxWJC_DowVw-"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "not_authorized"
+      }
+    },
+    {
+      "name": "release-same-controller-twice",
+      "description": "The same controller twice counts once.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 2,
+            "expiresAt": null
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0020",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "release",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 0,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyMA"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEUCIQDqlgOEP3y4jIX4jgcK8WZIyGC5yzk4G2F9bi1g69o_rQIgco34J3i7avYeD1qlyGWUnRJpHiNFgu5MKJWCv5b4iHo"
+          },
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEQCIEw5m7Q5j54xezoCO3g1EeAX2UiInZOo7W136dv0hiD-AiARMy2X9NbvAV6mB90Y02gx122QvDzCslZ9f8zN6xVUSg"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "not_authorized"
+      }
+    },
+    {
+      "name": "unknown-key",
+      "description": "A key the enforcer does not know rejects the command, even next to valid ones.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0021",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyMQ"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEYCIQCdKrif2TcgFBAufDzv1u-Rk8xqfMV5QT64gYd4MnPp-AIhAPSPOESqNbPhcdNFOZ8ZfQ6FR7BtwY95_BCMrTJyr1_e"
+          },
+          {
+            "kid": "oMwQMS53XpF5YFdAnH2U5b",
+            "role": "controller",
+            "sig": "MEYCIQDps6G2ydzonfI_0xdBXqkKTaEbrj5GjSPvh9LwO_2JugIhAP948GhPFZzkni4XZ84LnoFf7t6gdorY7vN-_pEtsqXY"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "unknown_key"
+      }
+    },
+    {
+      "name": "role-mismatch",
+      "description": "A controller key presented as platform (or the reverse) is rejected.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0022",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 2,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyMg"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "platform",
+            "sig": "MEUCIFGFji-lNpQD0OuVAFccQtM1v_P0Q0egJcMdwoqpNt-UAiEAirAhvVIpFlF9eDlPIRT5Xm3IGLw1bZfwwRaxrQgVtEM"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "role_mismatch"
+      }
+    },
+    {
+      "name": "tampered-envelope",
+      "description": "A field changed after signing (level 1 → 3) breaks the signature.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0023",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 3,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyMw"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEYCIQDW1e6uQVko8LLIPr9WDpDNLRrh7XK4r9B2z55-g9LKnwIhALsmxytZ5PgJXQtoyV-VAfTrbBSAqVBtxAmjYX6qicLf"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "bad_signature"
+      }
+    },
+    {
+      "name": "signature-from-other-command",
+      "description": "A valid signature over another envelope does not count.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0023",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyMw"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIDGEPgV_mfU06dWJsavqB0A-8ShF2q320D0ZkB8g9RAHAiEAxbV5TX2eyLm6bsZxpoYbIhAGZ403iEeIobTPs-1jiI0"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "bad_signature"
+      }
+    },
+    {
+      "name": "wrong-tenant",
+      "description": "A command for another organisation.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0025",
+          "tenant": "org_other",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyNQ"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEYCIQDkg_OcENfzaO8lh1ebTcFOkblp6r46b338kTpw5bNdpQIhAL2budbAbSMHOr9vWaeZlakgavcDhN-Pv-gNFCEzODqk"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "wrong_target"
+      }
+    },
+    {
+      "name": "wrong-enforcer",
+      "description": "A command for another enforcer.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0026",
+          "tenant": "org_vectors",
+          "enforcer": "enf_other",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyNg"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEYCIQD0gdtpd14fpCkEYXxm3jisbdSfYzsPjX312WkPN8_CGAIhAJHbSdZWehjGkQAS0BOKGlES0_XsG8YuZbxJ8ljKV8CT"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "wrong_target"
+      }
+    },
+    {
+      "name": "expired",
+      "description": "Past notAfter.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0027",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:53:20.000Z",
+          "notAfter": "2026-12-01T11:58:20.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyNw"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEQCIAH9vCeCeHKMUKmdDR2c5cGjJVBUXjJe4EE_u63DVsxMAiAMKG947mxaSPWc5eq8u5HWA9v_11eUXNTaPw7NHQl3xw"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "expired"
+      }
+    },
+    {
+      "name": "not-yet-valid",
+      "description": "issuedAt more than 2 minutes in the future.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0028",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T12:03:00.000Z",
+          "notAfter": "2026-12-01T12:06:40.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyOA"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIQD0MSCnI9f-a3vSLl3CuXk3fIAT0O-KdKdbIF7Dad5RxgIgawl4sfa1GVJ6PMSP-vPG-mLJZXVAK5nkdw7G-3um5Bo"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "not_yet_valid"
+      }
+    },
+    {
+      "name": "validity-too-long",
+      "description": "notAfter more than 5 minutes after issuedAt.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0029",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:05:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAyOQ"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIQCH6Vh3mkapx7hWKtLxq-J0pfp8FuIW6JRaKw0Z-vox6QIgM4eBbbpqSSMZEhX1PkX94mriqj637V2Nry3k5Ic9_vA"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "bad_validity"
+      }
+    },
+    {
+      "name": "replay",
+      "description": "A seq not higher than the last one applied.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0030",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 9,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAzMA"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCICjC6QQCizVeXhi7htVY-wWkIbbkAgz-A6Jn1VOuK8B6AiEAiuNoEz4SqNoVoPof82r97b0AJI6SnfRCZo6rNHf6sT8"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "replay"
+      }
+    },
+    {
+      "name": "unknown-field",
+      "description": "An extra field in the envelope.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0031",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAzMQ",
+          "extra": "x"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEQCIBtrz2ZZ3wetwIWAntUWPWMbZFoxIPcphhdDZhbppvSUAiAMxqH6xurvLd44V8jLkt3OicOTCl3yU8IgM3tkDypP0w"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "bad_envelope"
+      }
+    },
+    {
+      "name": "raise-to-zero",
+      "description": "raise must be to level 1–3.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0032",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 0,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAzMg"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEUCIDuI9WcJxMoZaIib2YvUrrrgpYyFbAC1JQMt0COjQ6kPAiEA9H452WX57edHD5aZyRdtzPtv4HO0QrQz9SPTxiEr5lA"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "bad_envelope"
+      }
+    },
+    {
+      "name": "release-with-expiry",
+      "description": "An opened level never expires back to closed.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {
+          "user:11111111-2222-3333-4444-555555555555": {
+            "level": 2,
+            "expiresAt": null
+          }
+        }
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0033",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "release",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 0,
+          "expiresAt": "2026-12-01T12:10:00.000Z",
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAzMw"
+        },
+        "signatures": [
+          {
+            "kid": "50eX7etRdoxSXcivlBOhRu",
+            "role": "controller",
+            "sig": "MEQCIB6a1iWpGg_v-1e-IkDPvDoXzYfc5wW_st5LonYkciZEAiB0xRPFgpxgv4WMjsQzNmkMZvcZTZJqvXGnRQ2dDB0yAA"
+          },
+          {
+            "kid": "ovney4IT89A1qCpmTZ0XRs",
+            "role": "controller",
+            "sig": "MEQCIHbb5Oz1N70A3IWw7IoMMEkF6wjwkBwxJELaXzjPuqzTAiB1fNiM9NG8amXEtMnjFbiSHzj30wU8zb1xiv8dIfKj2A"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "bad_envelope"
+      }
+    },
+    {
+      "name": "bad-timestamp",
+      "description": "Timestamps are toISOString() form exactly.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0034",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAzNA"
+        },
+        "signatures": [
+          {
+            "kid": "blqmdQsAqEaof_b6VaHCz5",
+            "role": "platform",
+            "sig": "MEQCIDUM-vDpu5TTguZWWcIHJJN92MxaihBXp0-dzeU7QIFRAiBfA_KMncTY7yp1RPaSwwcFuY-63RVO8sd4vKaL8kGH3g"
+          }
+        ]
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "bad_envelope"
+      }
+    },
+    {
+      "name": "no-signatures",
+      "description": "At least one signature.",
+      "now": "2026-12-01T12:00:00.000Z",
+      "state": {
+        "lastSeq": 9,
+        "levels": {}
+      },
+      "command": {
+        "envelope": {
+          "v": 1,
+          "id": "cmd_0035",
+          "tenant": "org_vectors",
+          "enforcer": "enf_vectors",
+          "seq": 10,
+          "action": "raise",
+          "scope": {
+            "type": "user",
+            "id": "11111111-2222-3333-4444-555555555555"
+          },
+          "level": 1,
+          "expiresAt": null,
+          "reason": "risky_user",
+          "issuedAt": "2026-12-01T11:59:30.000Z",
+          "notAfter": "2026-12-01T12:04:00.000Z",
+          "nonce": "dmVjdG9yLW5vbmNlLTAzNQ"
+        },
+        "signatures": []
+      },
+      "expect": {
+        "decision": "rejected",
+        "code": "bad_command"
+      }
+    }
+  ]
+}

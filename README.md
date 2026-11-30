@@ -35,6 +35,14 @@ Kill-Switch would switch on. Break-glass accounts are always excluded.
 - Azure Function (TypeScript) with a managed identity: no secrets stored.
 - Outbound only: the connector polls the control plane; no inbound ports.
 
+## Development
+
+```bash
+npm ci
+npm run check      # typecheck + tests (Node 22.6 or later)
+npm run vectors    # regenerate test-vectors/v1.json (keeps the test keys)
+```
+
 ## License
 
 [Apache License 2.0](LICENSE).

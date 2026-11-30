@@ -33,6 +33,8 @@ app.timer('cycle', {
       config: settings.config,
       mode: settings.mode,
       level1GroupId: settings.level1GroupId,
+      tenantLevel1PolicyIds: settings.tenantLevel1PolicyIds,
+      breakGlassUserIds: settings.breakGlassUserIds,
       store,
       source,
       m365,

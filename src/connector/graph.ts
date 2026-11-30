@@ -5,7 +5,11 @@
  * Application permissions (granted to the managed identity with the organisation's own consent):
  * - GroupMember.ReadWrite.All — membership of the Kill-Switch groups.
  * - User.RevokeSessions.All — sign a user out everywhere.
+ * - Policy.Read.All and Policy.ReadWrite.ConditionalAccess — read the Kill-Switch policies and switch
+ *   them on and off (organisation-wide levels). The connector never creates, edits or deletes a
+ *   policy's conditions; it only changes its state.
  */
+import { POLICY_STATES, type PolicyState } from './state.ts';
 import { GRAPH_RESOURCE, type TokenProvider } from './tokens.ts';
 
 const BASE = 'https://graph.microsoft.com/v1.0';
@@ -27,7 +31,17 @@ export class GraphError extends Error {
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
+export interface PolicyInfo {
+  id: string;
+  displayName: string;
+  state: PolicyState;
+  /** Users excluded directly (lower-case object ids). */
+  excludeUsers: string[];
+}
+
 export interface M365 {
+  getPolicy(policyId: string): Promise<PolicyInfo>;
+  setPolicyState(policyId: string, state: PolicyState): Promise<void>;
   listGroupUserIds(groupId: string): Promise<Set<string>>;
   addGroupMember(groupId: string, userId: string): Promise<void>;
   removeGroupMember(groupId: string, userId: string): Promise<void>;
@@ -123,6 +137,32 @@ export class GraphClient implements M365 {
     const res = await this.call('DELETE', `${BASE}/groups/${g}/members/${u}/$ref`);
     if (res.ok || res.status === 404) return;
     await this.fail(res, 'remove group member');
+  }
+
+  async getPolicy(policyId: string): Promise<PolicyInfo> {
+    const id = requireGuid(policyId, 'policy id');
+    const res = await this.call('GET', `${BASE}/identity/conditionalAccess/policies/${id}?$select=id,displayName,state,conditions`);
+    if (!res.ok) await this.fail(res, 'read policy');
+    const b = (await res.json()) as {
+      displayName?: unknown;
+      state?: unknown;
+      conditions?: { users?: { excludeUsers?: unknown } };
+    };
+    if (!POLICY_STATES.includes(b.state as PolicyState)) throw new GraphError(0, 'bad_policy', 'policy has an unknown state');
+    const ex = b.conditions?.users?.excludeUsers;
+    return {
+      id,
+      displayName: typeof b.displayName === 'string' ? b.displayName : '',
+      state: b.state as PolicyState,
+      excludeUsers: Array.isArray(ex) ? ex.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase()) : [],
+    };
+  }
+
+  async setPolicyState(policyId: string, state: PolicyState): Promise<void> {
+    const id = requireGuid(policyId, 'policy id');
+    if (!POLICY_STATES.includes(state)) throw new GraphError(0, 'bad_state', 'unknown policy state');
+    const res = await this.call('PATCH', `${BASE}/identity/conditionalAccess/policies/${id}`, { state });
+    if (!res.ok) await this.fail(res, 'set policy state');
   }
 
   async revokeSessions(userId: string): Promise<void> {

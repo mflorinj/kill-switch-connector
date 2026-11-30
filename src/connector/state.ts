@@ -16,10 +16,21 @@ export interface AppliedUser {
   at: string;
 }
 
+export type PolicyState = 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced';
+export const POLICY_STATES: readonly PolicyState[] = ['enabled', 'disabled', 'enabledForReportingButNotEnforced'];
+
+export interface AppliedPolicy {
+  /** The state the policy had before the connector switched it on; restored when the level ends. */
+  previous: Exclude<PolicyState, 'enabled'>;
+  at: string;
+}
+
 export interface ConnectorState extends EnforcerState {
   v: 1;
   /** Entra object id → what the connector has enforced for the user. */
   applied: Record<string, AppliedUser>;
+  /** Conditional Access policy id → the connector switched it on (organisation-wide levels). */
+  policies: Record<string, AppliedPolicy>;
 }
 
 export interface AuditEntry {
@@ -58,7 +69,7 @@ export interface StateStore {
 }
 
 export function emptyState(): ConnectorState {
-  return { v: 1, lastSeq: 0, levels: {}, applied: {} };
+  return { v: 1, lastSeq: 0, levels: {}, applied: {}, policies: {} };
 }
 
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -83,7 +94,17 @@ export function parseState(text: string): ConnectorState {
     if (!isObj(a) || !isLevel(a.level) || typeof a.at !== 'string') throw new Error(`state: bad applied for ${k}`);
     applied[k] = { level: a.level, at: a.at };
   }
-  return { v: 1, lastSeq: v.lastSeq as number, levels, applied };
+  const policies: ConnectorState['policies'] = {};
+  if (v.policies !== undefined) {
+    if (!isObj(v.policies)) throw new Error('state: bad policies');
+    for (const [k, a] of Object.entries(v.policies)) {
+      if (!isObj(a) || (a.previous !== 'disabled' && a.previous !== 'enabledForReportingButNotEnforced') || typeof a.at !== 'string') {
+        throw new Error(`state: bad policy record for ${k}`);
+      }
+      policies[k] = { previous: a.previous, at: a.at };
+    }
+  }
+  return { v: 1, lastSeq: v.lastSeq as number, levels, applied, policies };
 }
 
 export class MemoryStateStore implements StateStore {

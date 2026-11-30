@@ -10,6 +10,10 @@
  * KS_CONTROLLER_KEYS               controller public keys, base64url SPKI, comma-separated.
  *                                  Interim until the setup page (§9.5) enrolls controllers.
  * KS_LEVEL1_GROUP_ID               Entra object id of the Kill-Switch level-1 group
+ * KS_TENANT_LEVEL1_POLICY_IDS      Conditional Access policy ids switched on for organisation-wide
+ *                                  level 1, comma-separated (optional)
+ * KS_BREAK_GLASS_USER_IDS          break-glass accounts' object ids, comma-separated. Never targeted;
+ *                                  a policy is only switched on if it excludes all of them.
  * KS_STATE_ENDPOINT                https://<account>.table.core.windows.net
  * KS_CONTROL_PLANE_URL             https://… (optional until the control plane exists)
  * KS_COMMANDS_FILE                 local runs only: a JSON file of signed commands
@@ -24,6 +28,8 @@ export interface ConnectorSettings {
   config: EnforcerConfig;
   mode: Mode;
   level1GroupId: string;
+  tenantLevel1PolicyIds: string[];
+  breakGlassUserIds: string[];
   stateEndpoint?: string;
   controlPlaneUrl?: string;
   commandsFile?: string;
@@ -72,6 +78,17 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
   const level1GroupId = need('KS_LEVEL1_GROUP_ID');
   if (!isGuid(level1GroupId)) throw new Error('KS_LEVEL1_GROUP_ID: not an object id');
 
+  const guids = (name: string): string[] => {
+    const list = (env[name] ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    for (const x of list) if (!isGuid(x)) throw new Error(`${name}: not an object id`);
+    return [...new Set(list.map((x) => x.toLowerCase()))];
+  };
+  const tenantLevel1PolicyIds = guids('KS_TENANT_LEVEL1_POLICY_IDS');
+  const breakGlassUserIds = guids('KS_BREAK_GLASS_USER_IDS');
+  if (tenantLevel1PolicyIds.length && !breakGlassUserIds.length) {
+    throw new Error('KS_BREAK_GLASS_USER_IDS: at least one break-glass account is required with organisation-wide policies');
+  }
+
   return {
     config: {
       tenant,
@@ -83,6 +100,8 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
     },
     mode: modeRaw,
     level1GroupId: level1GroupId.toLowerCase(),
+    tenantLevel1PolicyIds,
+    breakGlassUserIds,
     stateEndpoint: env.KS_STATE_ENDPOINT?.trim() || undefined,
     controlPlaneUrl: env.KS_CONTROL_PLANE_URL?.trim() || undefined,
     commandsFile: env.KS_COMMANDS_FILE?.trim() || undefined,

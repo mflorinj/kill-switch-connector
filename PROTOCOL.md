@@ -209,7 +209,7 @@ commands are still fetched outbound only (§7). The page can be switched off bet
 ### 9.3 Fingerprints
 
 A key is shown to people as a **fingerprint**: the first 60 bits of SHA-256(SubjectPublicKeyInfo DER),
-as 12 characters of RFC 4648 base32 in groups of four (for example `K7QF-2MXA-9RTD`). Two screens that
+as 12 characters of RFC 4648 base32 in groups of four (for example `K7QF-2MXA-WRTD`). Two screens that
 show the same fingerprint show the same key. A fingerprint is for comparison by people only; the
 protocol itself identifies keys by `kid` (§2).
 

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   canonicalJson,
+  fingerprintOf,
   decide,
   kidOf,
   publicKeyFrom,
@@ -83,4 +84,8 @@ test('platformMaxLevel is the enforcer’s own setting, not the command’s', ()
   const d = decide(strict, structuredClone(c.state), structuredClone(c.command), Date.parse(c.now));
   assert.equal(d.decision, 'rejected');
   assert.equal(d.decision === 'rejected' && d.code, 'not_authorized');
+});
+
+test('fingerprint (PROTOCOL.md §9.3) of the platform test key', () => {
+  assert.equal(fingerprintOf(publicKeyFrom(vectors.keys.platform.publicKeySpki)), 'NZNK-M5IL-ACUE');
 });

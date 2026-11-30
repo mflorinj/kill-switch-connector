@@ -1,0 +1,43 @@
+/**
+ * The Azure Function: one connector cycle every 30 seconds, as the managed identity.
+ * Timer triggers run on one instance at a time, so cycles never overlap.
+ */
+import { app, type InvocationContext, type Timer } from '@azure/functions';
+import {
+  FileCommandSource,
+  GraphClient,
+  HttpCommandSource,
+  loadSettings,
+  ManagedIdentityTokens,
+  runCycle,
+  TableStateStore,
+  type CommandSource,
+} from '../connector/index.ts';
+
+const settings = loadSettings(process.env);
+const tokens = new ManagedIdentityTokens(process.env, process.env.AZURE_CLIENT_ID?.trim() || undefined);
+if (!settings.stateEndpoint) throw new Error('missing setting KS_STATE_ENDPOINT');
+const store = new TableStateStore(settings.stateEndpoint, settings.config.enforcer, tokens);
+const source: CommandSource = settings.controlPlaneUrl
+  ? new HttpCommandSource(settings.controlPlaneUrl, settings.config.enforcer)
+  : settings.commandsFile
+    ? new FileCommandSource(settings.commandsFile)
+    : { fetch: async () => [] };
+const m365 = new GraphClient(tokens);
+
+app.timer('cycle', {
+  schedule: '*/30 * * * * *',
+  runOnStartup: false,
+  handler: async (_t: Timer, ctx: InvocationContext) => {
+    const report = await runCycle({
+      config: settings.config,
+      mode: settings.mode,
+      level1GroupId: settings.level1GroupId,
+      store,
+      source,
+      m365,
+      log: (line) => ctx.log(line),
+    });
+    if (!report.ok) ctx.warn(JSON.stringify({ stopped: report.stopped, errors: report.errors }));
+  },
+});

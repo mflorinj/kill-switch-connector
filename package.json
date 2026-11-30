@@ -5,15 +5,23 @@
   "description": "Kill-Switch Connector: the open-source enforcer for Kill-Switch (Microsoft 365).",
   "license": "Apache-2.0",
   "type": "module",
-  "engines": { "node": ">=22.6" },
+  "engines": {
+    "node": ">=22.6"
+  },
   "scripts": {
     "test": "node --experimental-strip-types --no-warnings --test 'test/**/*.test.ts'",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test",
-    "vectors": "node --experimental-strip-types --no-warnings scripts/gen-vectors.ts"
+    "check": "npm run typecheck && npm test && npm run build",
+    "vectors": "node --experimental-strip-types --no-warnings scripts/gen-vectors.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "node --experimental-strip-types --no-warnings scripts/ks-dev.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.7.0"
-  }
+  },
+  "dependencies": {
+    "@azure/functions": "4.17.1"
+  },
+  "main": "dist/src/functions/*.js"
 }

@@ -27,6 +27,8 @@ const source: CommandSource = settings.controlPlaneUrl
       ? new FileCommandSource(settings.commandsFile)
       : { fetch: async () => [] };
 const m365 = new GraphClient(tokens);
+// One per instance: report-only audits a repeated "would do" once, not every 30 seconds.
+const reportOnlyMemo: { last?: string; at?: number } = {};
 
 app.timer('cycle', {
   schedule: '*/30 * * * * *',
@@ -41,6 +43,7 @@ app.timer('cycle', {
       store,
       source,
       m365,
+      reportOnlyMemo,
       log: (line) => ctx.log(line),
     });
     if (!report.ok) ctx.warn(JSON.stringify({ stopped: report.stopped, errors: report.errors }));

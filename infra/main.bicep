@@ -145,7 +145,7 @@ var defaultPackageUrl = '${storage.properties.primaryEndpoints.blob}releases/con
 var baseSettings = [
   { name: 'FUNCTIONS_EXTENSION_VERSION', value: '~4' }
   { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'node' }
-  { name: 'WEBSITE_NODE_DEFAULT_VERSION', value: '~22' }
+  { name: 'WEBSITE_NODE_DEFAULT_VERSION', value: '~24' }
   { name: 'AzureWebJobsStorage__accountName', value: storage.name }
   { name: 'WEBSITE_RUN_FROM_PACKAGE', value: empty(packageUrl) ? defaultPackageUrl : packageUrl }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }

@@ -121,7 +121,8 @@ test('the cycle sends what is in force and reports its decisions', async () => {
     mode: 'report-only' as const, level1GroupId: GROUP, store, source, m365, now: () => T0,
   };
   await runCycle(deps);
-  await runCycle(deps);
+  // Reported in the same cycle, right after the decision, not 30 seconds later.
+  assert.equal(calls, 2, 'one status to fetch, one to report at once');
   const second = cp.seen[0]?.request as Extract<EnforcerRequest, { type: 'status' }>;
   assert.deepEqual(second.results, [{ seq: 1, result: 'applied' }]);
   assert.equal(second.lastSeq, 1);
@@ -157,4 +158,19 @@ test('a control plane needs the enforcer key', () => {
   assert.throws(() => loadSettings(env, []), /KS_ENFORCER_KEY/);
   const s = loadSettings({ ...env, KS_ENFORCER_KEY: 'https://v.vault.azure.net/keys/enforcer-signing/0123456789abcdef0123456789abcdef' }, []);
   assert.equal(s.controlPlaneUrl, 'https://cp.example/api');
+});
+
+test('a status that cannot be sent at once keeps its results for the next cycle', async () => {
+  const key = enforcerKey();
+  let n = 0;
+  const seen: EnforcerRequest[] = [];
+  const src = new ControlPlaneSource('https://cp.example/api', 'e1', async () => key, async (_u, init) => {
+    n++;
+    seen.push(JSON.parse(String(init.body)).request);
+    return n === 1 ? new Response('{}', { status: 503 }) : new Response(JSON.stringify({ commands: [] }));
+  }, () => T0);
+  src.report([{ seq: 4, result: 'applied' }]);
+  await assert.rejects(src.flush(4, []));
+  await src.fetch(4);
+  assert.deepEqual((seen[1] as { results: unknown }).results, [{ seq: 4, result: 'applied' }]);
 });

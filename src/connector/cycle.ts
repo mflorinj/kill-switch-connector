@@ -142,12 +142,6 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     log(`command seq=${env?.seq} ${env?.action} ${env ? scopeKey(env.scope) : '?'} → ${env?.level}: ${r.decision}`);
   }
 
-  // Results go back to the control plane with the next status (PROTOCOL.md §6).
-  const results: ResultReport[] = report.decisions
-    .filter((x): x is typeof x & { seq: number } => typeof x.seq === 'number')
-    .map((x) => ({ seq: x.seq, result: x.decision === 'rejected' ? `rejected:${x.code}` : x.decision }));
-  if (results.length) d.source.report?.(results);
-
   // 3. Remember before enforcing.
   if (accepted) {
     try {
@@ -156,6 +150,23 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       const stopped = e instanceof ConflictError ? 'state_conflict' : 'state_unreadable';
       log(`could not save state, nothing enforced: ${errText(e)}`);
       return { ...report, ok: false, stopped, errors: [...report.errors, `save: ${errText(e)}`] };
+    }
+  }
+
+  // Results go back to the control plane (PROTOCOL.md §6): at once, once the new state is saved,
+  // so people see the outcome within seconds instead of at the next cycle. A failure here changes
+  // nothing; the results stay queued for the next status.
+  const results: ResultReport[] = report.decisions
+    .filter((x): x is typeof x & { seq: number } => typeof x.seq === 'number')
+    .map((x) => ({ seq: x.seq, result: x.decision === 'rejected' ? `rejected:${x.code}` : x.decision }));
+  if (results.length && d.source.report) {
+    d.source.report(results);
+    if (d.source.flush) {
+      try {
+        await d.source.flush(state.lastSeq, levelsInForce(state, now()));
+      } catch (e) {
+        log(`status not sent, results kept for the next cycle: ${errText(e)}`);
+      }
     }
   }
 

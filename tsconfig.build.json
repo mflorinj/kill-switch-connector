@@ -6,5 +6,5 @@
     "rewriteRelativeImportExtensions": true,
     "sourceMap": true
   },
-  "include": ["src", "scripts/run-once.ts", "scripts/ks-dev.ts"]
+  "include": ["src", "scripts/run-once.ts", "scripts/ks-dev.ts", "scripts/pair.ts"]
 }

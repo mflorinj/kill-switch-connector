@@ -5,7 +5,7 @@ import {
   BlobCommandSource,
   ConflictError,
   GraphClient,
-  HttpCommandSource,
+  ControlPlaneSource,
   loadSettings,
   MemoryStateStore,
   runCycle,
@@ -418,8 +418,11 @@ test('Table store: 404 is a first run, 412 is a conflict', async () => {
 });
 
 test('Control plane must be HTTPS', () => {
-  assert.throws(() => new HttpCommandSource('http://kill-switch.example', 'e1'), /HTTPS/);
-  assert.doesNotThrow(() => new HttpCommandSource('https://kill-switch.example', 'e1'));
+  const key = async () => {
+    throw new Error('unused');
+  };
+  assert.throws(() => new ControlPlaneSource('http://kill-switch.example', 'e1', key), /HTTPS/);
+  assert.doesNotThrow(() => new ControlPlaneSource('https://kill-switch.example', 'e1', key));
 });
 
 test('Settings: report-only by default, strict values', () => {

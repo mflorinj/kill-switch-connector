@@ -5,9 +5,11 @@
 import { app, type InvocationContext, type Timer } from '@azure/functions';
 import {
   BlobCommandSource,
+  ControlPlaneSource,
   FileCommandSource,
   GraphClient,
-  HttpCommandSource,
+  KeyVaultEnforcerKey,
+  type EnforcerKey,
   loadSettings,
   ManagedIdentityTokens,
   runCycle,
@@ -19,8 +21,17 @@ const settings = loadSettings(process.env);
 const tokens = new ManagedIdentityTokens(process.env, process.env.AZURE_CLIENT_ID?.trim() || undefined);
 if (!settings.stateEndpoint) throw new Error('missing setting KS_STATE_ENDPOINT');
 const store = new TableStateStore(settings.stateEndpoint, settings.config.enforcer, tokens);
+// The enforcer key is opened on first use, and again after a failure.
+let enforcerKey: Promise<EnforcerKey> | null = null;
+const openKey = (): Promise<EnforcerKey> => {
+  enforcerKey ??= KeyVaultEnforcerKey.open(settings.enforcerKeyUrl as string, tokens).catch((e: unknown) => {
+    enforcerKey = null;
+    throw e;
+  });
+  return enforcerKey;
+};
 const source: CommandSource = settings.controlPlaneUrl
-  ? new HttpCommandSource(settings.controlPlaneUrl, settings.config.enforcer)
+  ? new ControlPlaneSource(settings.controlPlaneUrl, settings.config.enforcer, openKey)
   : settings.commandsBlobUrl
     ? new BlobCommandSource(settings.commandsBlobUrl, tokens)
     : settings.commandsFile

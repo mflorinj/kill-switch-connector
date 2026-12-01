@@ -15,7 +15,10 @@
  * KS_BREAK_GLASS_USER_IDS          break-glass accounts' object ids, comma-separated. Never targeted;
  *                                  a policy is only switched on if it excludes all of them.
  * KS_STATE_ENDPOINT                https://<account>.table.core.windows.net
- * KS_CONTROL_PLANE_URL             https://… (optional until the control plane exists)
+ * KS_CONTROL_PLANE_URL             https://…/api of the control plane (optional). Needs KS_ENFORCER_KEY.
+ * KS_ENFORCER_KEY                  the enforcer's own key in the organisation's Key Vault,
+ *                                  https://<vault>.vault.azure.net/keys/<name>/<version>; signs pairing
+ *                                  and status requests (PROTOCOL.md §6, §9.4)
  * KS_COMMANDS_BLOB_URL             pilot before the control plane: a blob with signed commands,
  *                                  read with the managed identity
  * KS_COMMANDS_FILE                 local runs only: a JSON file of signed commands
@@ -34,6 +37,7 @@ export interface ConnectorSettings {
   breakGlassUserIds: string[];
   stateEndpoint?: string;
   controlPlaneUrl?: string;
+  enforcerKeyUrl?: string;
   commandsFile?: string;
   commandsBlobUrl?: string;
 }
@@ -92,6 +96,10 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
     throw new Error('KS_BREAK_GLASS_USER_IDS: at least one break-glass account is required with organisation-wide policies');
   }
 
+  const controlPlaneUrl = env.KS_CONTROL_PLANE_URL?.trim() || undefined;
+  const enforcerKeyUrl = env.KS_ENFORCER_KEY?.trim() || undefined;
+  if (controlPlaneUrl && !enforcerKeyUrl) throw new Error('KS_ENFORCER_KEY is required with KS_CONTROL_PLANE_URL');
+
   return {
     config: {
       tenant,
@@ -106,7 +114,8 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
     tenantLevel1PolicyIds,
     breakGlassUserIds,
     stateEndpoint: env.KS_STATE_ENDPOINT?.trim() || undefined,
-    controlPlaneUrl: env.KS_CONTROL_PLANE_URL?.trim() || undefined,
+    controlPlaneUrl,
+    enforcerKeyUrl,
     commandsFile: env.KS_COMMANDS_FILE?.trim() || undefined,
     commandsBlobUrl: env.KS_COMMANDS_BLOB_URL?.trim() || undefined,
   };

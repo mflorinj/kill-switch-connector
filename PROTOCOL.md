@@ -1,6 +1,6 @@
 # Kill-Switch Protocol — v1 (draft)
 
-*Status: draft, 30 Nov 2026. Reference implementation: [src/protocol](src/protocol); test vectors:
+*Status: draft, 30 Nov 2026; §6, §7 and §9.4 updated 1 Dec 2026. Reference implementation: [src/protocol](src/protocol); test vectors:
 [test-vectors/v1.json](test-vectors/v1.json). Breaking changes are allowed until v1 is tagged.*
 
 The Kill-Switch protocol lets a **control plane** (kill-switch.com) and an organisation's
@@ -157,22 +157,47 @@ enforced now": the enforcer never opens because it lost its memory.
 
 ## 6. Status and heartbeat
 
-The enforcer reports, signed with its own key (P-256, enrolled at install):
+The enforcer sends its status to the control plane at least every 60 seconds (the connector: every
+cycle, 30 seconds). The status is both the **heartbeat** and the **request for commands** (§7). It is
+a request signed with the enforcer's own key (§9.4):
 
 ```json
-{ "v": 1, "enforcer": "…", "seq": 42, "levels": [ … ], "result": "applied", "at": "…" }
+{
+  "request": {
+    "v": 1,
+    "type": "status",
+    "enforcer": "<enforcer id>",
+    "lastSeq": 42,
+    "levels": [ { "scope": { "type": "user", "id": "…" }, "level": 1, "expiresAt": null } ],
+    "results": [ { "seq": 42, "result": "applied" } ],
+    "at": "2026-12-01T12:00:00.000Z",
+    "nonce": "<128 random bits, base64url>"
+  },
+  "sig": "<base64url DER>"
+}
 ```
 
-`result`: `applied`, `noop`, `rejected:<code>` or `failed:<code>`. A heartbeat is the same message
-without a command, at least every 60 seconds. The control plane shows a missing heartbeat as an
-alarm; the enforcer does **not** change anything when it loses the control plane (fail-open for
-availability, the levels already in force stay in force).
+- The signature covers the bytes `"KS-REQ-v1\n" + canonical(request)` (canonical JSON as in §3).
+- `lastSeq`: the enforcer's `lastSeq`. `levels`: the levels in force (expired and level-0 scopes left
+  out, at most 500). `results`: decisions since the last delivered status (at most 100), each
+  `applied`, `noop`, `rejected:<code>` or `failed:<code>`.
+- `at` must be within 2 minutes of the control plane's clock and later than the enforcer's previous
+  request; `nonce` is 16 random bytes. A status that is unsigned, stale or replayed is refused.
+
+Signing the status means nobody else can read the commands waiting for an enforcer (they name
+users), and nobody can keep a dead enforcer looking alive. The control plane shows a missing
+heartbeat as an alarm; the enforcer does **not** change anything when it loses the control plane
+(fail-open for availability, the levels already in force stay in force).
 
 ## 7. Transport
 
-Enforcer-initiated, outbound only: the enforcer polls the control plane over HTTPS (TLS 1.3) for
-commands newer than its `seq`. No inbound ports are needed for commands (the setup page in §9.2 is separate and can be switched off). Command
-authenticity never depends on the transport; it comes from the signatures.
+Enforcer-initiated, outbound only, over HTTPS:
+
+    POST {control plane}/v1/enforcers/{enforcer}/status   → { "commands": [ signed command, … ] }
+
+The answer holds the published commands with a `seq` higher than `lastSeq`, oldest first (at most
+100). No inbound ports are needed for commands (the setup page in §9.2 is separate and can be
+switched off). Command authenticity never depends on the transport; it comes from the signatures.
 
 ## 8. Test vectors
 
@@ -217,11 +242,22 @@ protocol itself identifies keys by `kid` (§2).
 
 1. At install the enforcer creates its own P-256 key (for Microsoft 365: in the organisation's Key
    Vault, non-exportable). It signs status and heartbeats (§6).
-2. The control plane shows the administrator a one-time **pairing code** (valid 10 minutes).
-3. The administrator enters the code on the setup page. The enforcer sends the code and its public
-   key to the control plane, outbound.
+2. The control plane shows the administrator a one-time **pairing code** (valid 10 minutes, usable
+   once): 16 base32 characters in groups of four, e.g. `ABCD-EFGH-IJKL-MNOP`.
+3. The administrator enters the code on the setup page (until it exists: `scripts/pair.ts`). The
+   enforcer sends the code and its public key to the control plane, outbound, as a request signed
+   with that key (proof of possession):
+
+   ```json
+   { "request": { "v": 1, "type": "pair", "code": "ABCD-EFGH-IJKL-MNOP", "spki": "<base64url SPKI DER>",
+                  "at": "…", "nonce": "…" },
+     "sig": "<base64url DER over \"KS-REQ-v1\\n\" + canonical(request)>" }
+   ```
+
+   `POST {control plane}/v1/pair` answers `{ "tenant", "enforcer", "fingerprint" }`: the ids for the
+   enforcer's configuration and the fingerprint the control plane computed.
 4. Both the control plane and the setup page show the enforcer key's fingerprint. The administrator
-   confirms they match.
+   confirms they match. Until then the control plane delivers no commands to the enforcer.
 
 Pairing only tells the control plane where to deliver commands and whose heartbeats to expect. It
 grants nothing: the enforcer still accepts only what §5 allows.
@@ -260,7 +296,7 @@ a key of its own; the approval keeps the decision with the organisation.
 
 ## Open points before v1
 
-- Pairing and enrollment (§9): draft; test vectors for enrollment requests to be added.
+- Pairing and enrollment (§9): draft; test vectors for enrollment and status requests to be added.
 - Settled: enrollment uses the setup page (§9.2); test mode before enforcing defaults to one week.
 - Per-controller limits (some controllers only for some groups or up to some level).
 - Settled for v1: a `release` does not reference the `raise` it reverses; it names a scope and a

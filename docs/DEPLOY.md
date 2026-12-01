@@ -7,6 +7,7 @@ is in [infra/main.bicep](../infra/main.bicep):
 |---|---|
 | Function App (Windows, Consumption) with a system-assigned managed identity | Runs a cycle every 30 seconds. No secrets. |
 | Storage account (shared-key access **off**) | Functions host, connector state and audit (tables), the package, and the pilot's commands blob |
+| Key Vault Premium with the connector's own key (EC-HSM P-256, not exportable) | Signs pairing and status requests to the control plane. The Function may only use the key. |
 | Application Insights (Entra authentication only) and Log Analytics | Logs |
 
 Microsoft Graph permissions are **not** granted by the template. Your administrator grants them with
@@ -75,6 +76,40 @@ az storage blob upload --auth-mode login --account-name <storageAccountName> \
 
 The next cycle (within 30 seconds) decides and, in enforce mode, enforces it. Commands the
 connector has already seen are ignored. A command is valid for 5 minutes after it is signed.
+
+## 5b. Connect to the control plane
+
+Instead of the commands blob, the connector can fetch commands from the Kill-Switch control plane.
+Every status it sends is signed with its own key in your Key Vault (PROTOCOL.md §6–7), and the
+control plane's public key is built into the release (`src/release/platform-keys.ts`).
+
+1. Kill-Switch gives you a one-time **pairing code** (valid 10 minutes) and the control plane URL.
+2. Pair, as the administrator from the deployment (`uploaderObjectId`, which has Key Vault Crypto
+   User on the connector key):
+
+   ```bash
+   KEY=$(az deployment group show -g rg-kill-switch -n main --query properties.outputs.enforcerKeyId.value -o tsv)
+   npm ci && npm run build
+   node dist/scripts/pair.js --control-plane <control plane URL> --code <pairing code> --key $KEY
+   ```
+
+   It prints `KS_TENANT`, `KS_ENFORCER` and the key's **fingerprint**, and stops if the control
+   plane computed another fingerprint than the key's own.
+3. Compare the fingerprint with the one the control plane shows, and confirm it there.
+4. Point the connector at the control plane:
+
+   ```bash
+   az functionapp config appsettings set -g rg-kill-switch -n <functionAppName> --settings \
+     KS_TENANT=<KS_TENANT> KS_ENFORCER=<KS_ENFORCER> KS_CONTROL_PLANE_URL=<control plane URL>
+   az functionapp restart -g rg-kill-switch -n <functionAppName>
+   ```
+
+   A new enforcer id starts with a fresh state. Release every level first if the connector was
+   enforcing anything under its old id. Use the same values for `ksTenant`, `ksEnforcer` and
+   `controlPlaneUrl` if you deploy the template again.
+
+The connector now sends a signed status every cycle and the control plane shows it online. In
+report-only mode nothing in Microsoft 365 changes, whatever the control plane sends.
 
 ## 6. Watch
 

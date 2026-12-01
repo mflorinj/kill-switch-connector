@@ -11,7 +11,7 @@
  * In report-only mode (the default, and the first week after setup) step 4 only reads Microsoft 365
  * and reports what it would have changed.
  */
-import { decide, parseEnvelope, parseSignedCommand, scopeKey, type EnforcerConfig } from '../protocol/index.ts';
+import { decide, levelsInForce, parseEnvelope, parseSignedCommand, scopeKey, type EnforcerConfig, type ResultReport } from '../protocol/index.ts';
 import { GraphError, type M365, type PolicyInfo } from './graph.ts';
 import { enforceableLevel, planTenant, planUsers, type TenantPlan, type UserPlan } from './plan.ts';
 import type { CommandSource } from './source.ts';
@@ -92,7 +92,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
   // 2. Commands. A failing source does not stop enforcement of what is already in force (expiry).
   let commands: unknown[] = [];
   try {
-    commands = await d.source.fetch(state.lastSeq);
+    commands = await d.source.fetch(state.lastSeq, levelsInForce(state, now()));
   } catch (e) {
     report.errors.push(`commands: ${errText(e)}`);
   }
@@ -124,6 +124,12 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     });
     log(`command seq=${env?.seq} ${env?.action} ${env ? scopeKey(env.scope) : '?'} → ${env?.level}: ${r.decision}`);
   }
+
+  // Results go back to the control plane with the next status (PROTOCOL.md §6).
+  const results: ResultReport[] = report.decisions
+    .filter((x): x is typeof x & { seq: number } => typeof x.seq === 'number')
+    .map((x) => ({ seq: x.seq, result: x.decision === 'rejected' ? `rejected:${x.code}` : x.decision }));
+  if (results.length) d.source.report?.(results);
 
   // 3. Remember before enforcing.
   if (accepted) {

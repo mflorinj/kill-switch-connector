@@ -26,3 +26,16 @@ export {
   type RejectCode,
   type ScopeState,
 } from './enforce.ts';
+export {
+  levelsInForce,
+  requestBytes,
+  scopeFromKey,
+  MAX_STATUS_LEVELS,
+  MAX_STATUS_RESULTS,
+  REQUEST_PREFIX,
+  type EnforcerRequest,
+  type LevelReport,
+  type PairRequest,
+  type ResultReport,
+  type StatusRequest,
+} from './requests.ts';

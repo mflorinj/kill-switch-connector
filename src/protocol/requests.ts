@@ -1,0 +1,75 @@
+/**
+ * Requests from the enforcer to the control plane (PROTOCOL.md §6, §7, §9.4), signed with the
+ * enforcer's own P-256 key over
+ *
+ *     "KS-REQ-v1\n" + canonical(request)
+ *
+ * The body sent is `{ "request": …, "sig": "<base64url DER>" }`.
+ */
+import { canonicalJson, type Json } from './canonical.ts';
+import { scopeKey, type Level, type Scope } from './envelope.ts';
+import type { EnforcerState } from './enforce.ts';
+import { levelInForce } from './enforce.ts';
+
+export const REQUEST_PREFIX = 'KS-REQ-v1\n';
+/** At most this many levels and results in one status (PROTOCOL.md §6). */
+export const MAX_STATUS_LEVELS = 500;
+export const MAX_STATUS_RESULTS = 100;
+
+export interface PairRequest {
+  v: 1;
+  type: 'pair';
+  code: string;
+  spki: string;
+  at: string;
+  nonce: string;
+}
+
+export interface LevelReport {
+  scope: Scope;
+  level: Level;
+  expiresAt: string | null;
+}
+
+export interface ResultReport {
+  seq: number;
+  /** applied | noop | rejected:<code> | failed:<code> */
+  result: string;
+}
+
+export interface StatusRequest {
+  v: 1;
+  type: 'status';
+  enforcer: string;
+  lastSeq: number;
+  levels: LevelReport[];
+  results: ResultReport[];
+  at: string;
+  nonce: string;
+}
+
+export type EnforcerRequest = PairRequest | StatusRequest;
+
+export function requestBytes(request: EnforcerRequest): Buffer {
+  return Buffer.from(REQUEST_PREFIX + canonicalJson(request as unknown as Json), 'utf8');
+}
+
+/** scopeKey() back to a scope ("tenant", "user:<id>", "group:<id>"). */
+export function scopeFromKey(key: string): Scope | null {
+  if (key === 'tenant') return { type: 'tenant' };
+  const m = /^(user|group):(.+)$/.exec(key);
+  return m ? { type: m[1] as 'user' | 'group', id: m[2] as string } : null;
+}
+
+/** The levels in force at `nowMs`, for a status report. Expired and level-0 entries are left out. */
+export function levelsInForce(state: EnforcerState, nowMs: number): LevelReport[] {
+  const out: LevelReport[] = [];
+  for (const [k, s] of Object.entries(state.levels)) {
+    const level = levelInForce(s, nowMs);
+    const scope = scopeFromKey(k);
+    if (level === 0 || !scope || scopeKey(scope) !== k) continue;
+    out.push({ scope, level, expiresAt: s.expiresAt });
+  }
+  out.sort((a, b) => (scopeKey(a.scope) < scopeKey(b.scope) ? -1 : 1));
+  return out.slice(0, MAX_STATUS_LEVELS);
+}

@@ -4,6 +4,8 @@
 //   identity reads Microsoft Graph and the storage account; shared-key access to storage is off.
 // - Storage account: the Functions host, the connector's state and audit (tables), the package
 //   and, for the pilot, the commands blob.
+// - Key Vault Premium with the connector's own key (EC-HSM P-256, not exportable): it signs pairing
+//   and status requests to the control plane (PROTOCOL.md §6, §9.4). The Function may only use it.
 // - Application Insights (Entra authentication only) for logs.
 //
 // Graph permissions are NOT granted here: the organisation's administrator grants them with
@@ -58,11 +60,12 @@ param controlPlaneUrl string = ''
 @description('Connector package (zip). Empty: the package is uploaded to this storage account (container "releases", blob "connector.zip").')
 param packageUrl string = ''
 
-@description('Object id of a person who may upload the package and the pilot commands blob (gets Storage Blob Data Contributor). Optional.')
+@description('Object id of the administrator who sets up the connector: may upload the package and the pilot commands blob (Storage Blob Data Contributor) and pair it with the control plane (Key Vault Crypto User on the connector key). Optional.')
 param uploaderObjectId string = ''
 
 var suffix = uniqueString(resourceGroup().id, namePrefix)
 var storageName = take('${namePrefix}${suffix}', 24)
+var vaultName = take('${namePrefix}kv${suffix}', 24)
 var appName = '${namePrefix}-${suffix}'
 
 // Built-in role definition ids.
@@ -70,6 +73,7 @@ var roleBlobDataOwner = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
 var roleBlobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var roleTableDataContributor = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
 var roleMonitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
+var roleKeyVaultCryptoUser = '12338af0-0e69-4776-bea7-57ae8d297424'
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   name: storageName
@@ -130,6 +134,40 @@ resource insights 'Microsoft.Insights/components@2020-02-02' = {
   }
 }
 
+resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: vaultName
+  location: location
+  properties: {
+    tenantId: tenant().tenantId
+    sku: {
+      family: 'A'
+      name: 'premium' // HSM-backed keys
+    }
+    enableRbacAuthorization: true
+    enableSoftDelete: true
+    softDeleteRetentionInDays: 90
+    enablePurgeProtection: true
+  }
+}
+
+// The connector's own key. The control plane knows only its public half (pairing).
+resource enforcerKey 'Microsoft.KeyVault/vaults/keys@2023-07-01' = {
+  parent: vault
+  name: 'enforcer-signing'
+  properties: {
+    kty: 'EC-HSM'
+    curveName: 'P-256'
+    keyOps: [
+      'sign'
+      'verify'
+    ]
+    attributes: {
+      enabled: true
+      exportable: false
+    }
+  }
+}
+
 resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
   name: '${namePrefix}-plan-${suffix}'
   location: location
@@ -161,6 +199,7 @@ var baseSettings = [
   { name: 'KS_CONTROLLER_KEYS', value: controllerKeys }
   { name: 'KS_STATE_ENDPOINT', value: storage.properties.primaryEndpoints.table }
   { name: 'KS_CONTROL_PLANE_URL', value: controlPlaneUrl }
+  { name: 'KS_ENFORCER_KEY', value: enforcerKey.properties.keyUriWithVersion }
   { name: 'KS_COMMANDS_BLOB_URL', value: empty(controlPlaneUrl) ? '${storage.properties.primaryEndpoints.blob}commands/commands.json' : '' }
 ]
 
@@ -237,6 +276,28 @@ resource appInsights 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
+// Only this key, only use (sign, verify, read the public key). Not the vault, never export.
+resource appKey 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: enforcerKey
+  name: guid(enforcerKey.id, app.id, roleKeyVaultCryptoUser)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleKeyVaultCryptoUser)
+    principalId: app.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// The administrator pairs the connector with scripts/pair.ts. Remove this role afterwards if you like.
+resource uploaderKey 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(uploaderObjectId)) {
+  scope: enforcerKey
+  name: guid(enforcerKey.id, uploaderObjectId, roleKeyVaultCryptoUser)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleKeyVaultCryptoUser)
+    principalId: uploaderObjectId
+    principalType: 'User'
+  }
+}
+
 resource uploader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(uploaderObjectId)) {
   scope: storage
   name: guid(storage.id, uploaderObjectId, roleBlobDataContributor)
@@ -253,3 +314,4 @@ output functionAppName string = app.name
 output storageAccountName string = storage.name
 output commandsBlobUrl string = '${storage.properties.primaryEndpoints.blob}commands/commands.json'
 output packageBlobUrl string = defaultPackageUrl
+output enforcerKeyId string = enforcerKey.properties.keyUriWithVersion

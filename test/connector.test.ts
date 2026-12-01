@@ -121,6 +121,7 @@ function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config()) {
   const store = new MemoryStateStore();
   const m365 = new FakeM365();
   const source = new Queue();
+  const reportOnlyMemo: { last?: string; at?: number } = {};
   let now = T0;
   const run = () =>
     runCycle({
@@ -132,6 +133,7 @@ function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config()) {
       store,
       source,
       m365,
+      reportOnlyMemo,
       now: () => now,
     });
   return { store, m365, source, run, setNow: (t: number) => (now = t) };
@@ -472,4 +474,21 @@ test('Commands blob: managed identity, no SAS, 404 is no commands', async () => 
   assert.equal(auth, 'Bearer tok');
   const missing = new BlobCommandSource('https://acct.blob.core.windows.net/commands/commands.json', { token: async () => 'tok' }, async () => new Response('', { status: 404 }));
   assert.deepEqual(await missing.fetch(), []);
+});
+
+test('report-only audits the same "would do" once, again when it changes or after a day', async () => {
+  const { store, source, run, setNow } = setup('report-only');
+  source.items.push(command({ level: 1 }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  await run();
+  await run();
+  const wouldDo = () => store.audit.filter((a) => a.kind === 'enforce' && a.detail?.startsWith('report-only')).length;
+  assert.equal(wouldDo(), 1, 'not every 30 seconds');
+  source.items.push(command({ level: 1, user: BOB }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  assert.equal(wouldDo(), 2, 'again when it changes');
+  setNow(T0 + 24 * 60 * 60_000);
+  source.items.push(command({ level: 1, expiresAt: null, now: T0 + 24 * 60 * 60_000 }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  assert.equal(wouldDo(), 3, 'and at least once a day');
 });

@@ -19,6 +19,9 @@ import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } 
 
 export type Mode = 'report-only' | 'enforce';
 
+/** A report-only "would do" that stays the same is audited again after this long. */
+export const REPORT_ONLY_REPEAT_MS = 24 * 60 * 60_000;
+
 export interface CycleDeps {
   config: EnforcerConfig;
   mode: Mode;
@@ -32,6 +35,11 @@ export interface CycleDeps {
   source: CommandSource;
   m365: M365;
   now?: () => number;
+  /**
+   * Kept by the caller across cycles (the Function keeps one per instance). In report-only mode the
+   * same "would do" is audited once, again only when it changes, and at least once a day.
+   */
+  reportOnlyMemo?: { last?: string; at?: number };
   log?: (line: string) => void;
 }
 
@@ -165,8 +173,18 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
         `enable=${tenantPlan?.enable.map((p) => p.id).join(',') ?? ''}`,
         `restore=${tenantPlan?.restore.map((p) => p.id).join(',') ?? ''}`,
       ].join(' ');
-      log(`report-only: ${detail}`);
-      await audit({ kind: 'enforce', detail: `report-only: ${detail}` });
+      const memo = d.reportOnlyMemo;
+      const t = now();
+      if (!memo || memo.last !== detail || t - (memo.at ?? 0) >= REPORT_ONLY_REPEAT_MS) {
+        log(`report-only: ${detail}`);
+        await audit({ kind: 'enforce', detail: `report-only: ${detail}` });
+        if (memo) {
+          memo.last = detail;
+          memo.at = t;
+        }
+      }
+    } else if (d.reportOnlyMemo) {
+      d.reportOnlyMemo.last = undefined;
     }
     return finish(report);
   }

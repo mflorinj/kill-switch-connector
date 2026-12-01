@@ -26,6 +26,8 @@ export interface CommandSource {
   fetch(afterSeq: number, levels?: LevelReport[]): Promise<unknown[]>;
   /** Results of this cycle's decisions, reported with the next fetch (§6). */
   report?(results: ResultReport[]): void;
+  /** Sends the queued results now, with the new state. Commands in the answer wait for the next fetch. */
+  flush?(lastSeq: number, levels: LevelReport[]): Promise<void>;
 }
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -67,6 +69,10 @@ export class ControlPlaneSource implements CommandSource {
 
   report(results: ResultReport[]): void {
     this.pending = [...this.pending, ...results].slice(-MAX_STATUS_RESULTS);
+  }
+
+  async flush(lastSeq: number, levels: LevelReport[]): Promise<void> {
+    await this.fetch(lastSeq, levels);
   }
 
   async fetch(afterSeq: number, levels: LevelReport[] = []): Promise<unknown[]> {

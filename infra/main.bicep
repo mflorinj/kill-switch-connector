@@ -60,6 +60,12 @@ param controlPlaneUrl string = ''
 @description('Connector package (zip). Empty: the package is uploaded to this storage account (container "releases", blob "connector.zip").')
 param packageUrl string = ''
 
+@description('Node.js on the Windows Consumption plan. Only versions Azure offers there (az functionapp list-runtimes --os windows); an unknown version silently falls back to an ancient Node and the Function never starts.')
+@allowed([
+  '~22'
+])
+param nodeVersion string = '~22'
+
 @description('Object id of the administrator who sets up the connector: may upload the package and the pilot commands blob (Storage Blob Data Contributor) and pair it with the control plane (Key Vault Crypto User on the connector key). Optional.')
 param uploaderObjectId string = ''
 
@@ -183,7 +189,7 @@ var defaultPackageUrl = '${storage.properties.primaryEndpoints.blob}releases/con
 var baseSettings = [
   { name: 'FUNCTIONS_EXTENSION_VERSION', value: '~4' }
   { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'node' }
-  { name: 'WEBSITE_NODE_DEFAULT_VERSION', value: '~24' }
+  { name: 'WEBSITE_NODE_DEFAULT_VERSION', value: nodeVersion }
   { name: 'AzureWebJobsStorage__accountName', value: storage.name }
   { name: 'WEBSITE_RUN_FROM_PACKAGE', value: empty(packageUrl) ? defaultPackageUrl : packageUrl }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }

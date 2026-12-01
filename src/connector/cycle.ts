@@ -11,6 +11,7 @@
  * In report-only mode (the default, and the first week after setup) step 4 only reads Microsoft 365
  * and reports what it would have changed.
  */
+import { createHash } from 'node:crypto';
 import { decide, levelsInForce, parseEnvelope, parseSignedCommand, scopeKey, type EnforcerConfig, type ResultReport } from '../protocol/index.ts';
 import { GraphError, type M365, type PolicyInfo } from './graph.ts';
 import { enforceableLevel, planTenant, planUsers, type TenantPlan, type UserPlan } from './plan.ts';
@@ -19,7 +20,9 @@ import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } 
 
 export type Mode = 'report-only' | 'enforce';
 
-/** A report-only "would do" that stays the same is audited again after this long. */
+const MAX_REJECTION_MEMO = 1000;
+
+/** A report-only "would do" (or a rejection) that stays the same is audited again after this long. */
 export const REPORT_ONLY_REPEAT_MS = 24 * 60 * 60_000;
 
 export interface CycleDeps {
@@ -40,6 +43,12 @@ export interface CycleDeps {
    * same "would do" is audited once, again only when it changes, and at least once a day.
    */
   reportOnlyMemo?: { last?: string; at?: number };
+  /**
+   * Kept by the caller across cycles. A source may hold the same rejected command for a long time
+   * (an expired command left in the pilot's commands blob); it is audited and reported once, and
+   * again at most once a day, not every 30 seconds.
+   */
+  rejectionMemo?: Map<string, number>;
   log?: (line: string) => void;
 }
 
@@ -105,6 +114,14 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     if (r.decision === 'rejected') {
       // Old commands the control plane resends are expected; do not fill the audit with them.
       if (r.code !== 'replay') {
+        const key = `${createHash('sha256').update(JSON.stringify(cmd) ?? '').digest('base64url')}:${r.code}`;
+        const memo = d.rejectionMemo;
+        const seen = memo?.get(key);
+        if (seen !== undefined && now() - seen < REPORT_ONLY_REPEAT_MS) continue;
+        if (memo) {
+          memo.set(key, now());
+          if (memo.size > MAX_REJECTION_MEMO) memo.delete(memo.keys().next().value as string);
+        }
         report.decisions.push({ ...base, decision: 'rejected', code: r.code });
         await audit({ kind: 'command', ...base, decision: 'rejected', code: r.code });
       }

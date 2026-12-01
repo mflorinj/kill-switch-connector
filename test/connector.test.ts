@@ -122,6 +122,7 @@ function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config()) {
   const m365 = new FakeM365();
   const source = new Queue();
   const reportOnlyMemo: { last?: string; at?: number } = {};
+  const rejectionMemo = new Map<string, number>();
   let now = T0;
   const run = () =>
     runCycle({
@@ -134,6 +135,7 @@ function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config()) {
       source,
       m365,
       reportOnlyMemo,
+      rejectionMemo,
       now: () => now,
     });
   return { store, m365, source, run, setNow: (t: number) => (now = t) };
@@ -494,4 +496,21 @@ test('report-only audits the same "would do" once, again when it changes or afte
   source.items.push(command({ level: 1, expiresAt: null, now: T0 + 24 * 60 * 60_000 }, [{ kp: c1, role: 'controller' }]));
   await run();
   assert.equal(wouldDo(), 3, 'and at least once a day');
+});
+
+test('a rejected command that stays in the source is audited once, and again after a day', async () => {
+  const { store, source, run, setNow } = setup('report-only');
+  // As in the pilot: an expired command left in the commands blob.
+  const stale = command({ level: 1, user: BOB, now: T0 - 10 * 60_000 }, [{ kp: platform, role: 'platform' }]);
+  for (let i = 0; i < 3; i++) {
+    source.items.push(stale);
+    await run();
+    setNow(T0 + (i + 1) * 30_000);
+  }
+  assert.equal(store.audit.filter((e) => e.code === 'expired').length, 1);
+  setNow(T0 + 24 * 60 * 60_000 + 1);
+  source.items.push(stale);
+  const r = await run();
+  assert.deepEqual(r.decisions.map((d) => d.code), ['expired']);
+  assert.equal(store.audit.filter((e) => e.code === 'expired').length, 2);
 });

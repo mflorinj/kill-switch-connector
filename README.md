@@ -48,7 +48,7 @@ Kill-Switch would switch on. Break-glass accounts are always excluded.
 | Level 1 for the whole organisation (your Conditional Access policies switched on, break-glass checked) | Implemented |
 | Level 2 and 3 | Not yet: level 1 measures applied, reported as partial |
 | Group scopes | Not yet: kept in the state and reported, not enforced |
-| Azure deployment ([infra/main.bicep](infra/main.bicep), [docs/DEPLOY.md](docs/DEPLOY.md)) | Implemented; "Deploy to Azure" button with public releases |
+| Azure deployment ([infra/main.bicep](infra/main.bicep), [docs/DEPLOY.md](docs/DEPLOY.md)): Flex Consumption, Node 24, "Deploy to Azure", attested releases installed with `install.sh` | Implemented |
 | Control plane link: own key in your Key Vault, signed status and heartbeat (§6–7), pairing (§9.4, `scripts/pair.ts`) | Implemented |
 | Setup page, controller enrollment (§9.2, §9.5) | Not yet |
 

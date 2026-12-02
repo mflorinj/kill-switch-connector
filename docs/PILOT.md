@@ -2,7 +2,7 @@
 
 The connector enforces **level 1 (Restricted)** for a single user and for the whole organisation in
 Microsoft 365, with the protocol's rules (tighten-only, two controllers to open) and report-only
-mode. The Azure deployment ("Deploy to Azure"), the setup page and the Kill-Switch app come later;
+mode. The Azure deployment ("Deploy to Azure") is in [DEPLOY.md](DEPLOY.md); the setup page and the Kill-Switch app come later;
 until then you run one cycle at a time from Azure Cloud Shell, with your own sign-in.
 
 Use a **test user**, never a real colleague, and keep at least one break-glass account excluded from

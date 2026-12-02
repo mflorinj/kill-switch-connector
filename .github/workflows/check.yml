@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # 22: what the Windows Consumption plan runs (infra/main.bicep). 24: current.
+        # 24: what Flex Consumption runs (infra/main.bicep). 22: still supported.
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +34,6 @@ jobs:
           az bicep build --file infra/main.bicep --outfile azuredeploy.json
           az bicep lint --file infra/main.bicep
       - name: Check the grant script
-        run: bash -n infra/grant-graph-permissions.sh
+        run: bash -n infra/grant-graph-permissions.sh && bash -n scripts/install.sh
       - name: Package
         run: bash scripts/package.sh connector.zip

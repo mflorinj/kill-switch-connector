@@ -1,8 +1,9 @@
 // Kill-Switch Connector: everything in one resource group in the organisation's own subscription.
 //
-// - Function App (Windows, Consumption) with a system-assigned managed identity. No secrets: the
-//   identity reads Microsoft Graph and the storage account; shared-key access to storage is off.
+// - Function App on Flex Consumption (Linux, Node 24) with a system-assigned managed identity. No
+//   secrets: the identity reads Microsoft Graph and the storage account; shared-key access is off.
 // - Storage account: the Functions host, the connector's state and audit (tables), the package
+//   (container "releases", installed with scripts/install.sh after its attestation is verified)
 //   and, for the pilot, the commands blob.
 // - Key Vault Premium with the connector's own key (EC-HSM P-256, not exportable): it signs pairing
 //   and status requests to the control plane (PROTOCOL.md §6, §9.4). The Function may only use it.
@@ -57,16 +58,14 @@ param controllerKeys string = ''
 @description('Control plane URL. Empty until the control plane exists; commands then come from the commands blob.')
 param controlPlaneUrl string = ''
 
-@description('Connector package (zip). Empty: the package is uploaded to this storage account (container "releases", blob "connector.zip").')
-param packageUrl string = ''
-
-@description('Node.js on the Windows Consumption plan. Only versions Azure offers there (az functionapp list-runtimes --os windows); an unknown version silently falls back to an ancient Node and the Function never starts.')
+@description('Node.js on Flex Consumption.')
 @allowed([
-  '~22'
+  '22'
+  '24'
 ])
-param nodeVersion string = '~22'
+param nodeVersion string = '24'
 
-@description('Object id of the administrator who sets up the connector: may upload the package and the pilot commands blob (Storage Blob Data Contributor) and pair it with the control plane (Key Vault Crypto User on the connector key). Optional.')
+@description('Object id of the administrator who sets up the connector: may upload the pilot commands blob (Storage Blob Data Contributor) and pair it with the control plane (Key Vault Crypto User on the connector key). Optional.')
 param uploaderObjectId string = ''
 
 var suffix = uniqueString(resourceGroup().id, namePrefix)
@@ -174,26 +173,24 @@ resource enforcerKey 'Microsoft.KeyVault/vaults/keys@2023-07-01' = {
   }
 }
 
-resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
+resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
   name: '${namePrefix}-plan-${suffix}'
   location: location
+  kind: 'functionapp'
   sku: {
-    name: 'Y1'
-    tier: 'Dynamic'
+    name: 'FC1'
+    tier: 'FlexConsumption'
   }
-  properties: {}
+  properties: {
+    reserved: true // Linux
+  }
 }
 
-var defaultPackageUrl = '${storage.properties.primaryEndpoints.blob}releases/connector.zip'
-
-var baseSettings = [
-  { name: 'FUNCTIONS_EXTENSION_VERSION', value: '~4' }
-  { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'node' }
-  { name: 'WEBSITE_NODE_DEFAULT_VERSION', value: nodeVersion }
+var appSettings = [
   { name: 'AzureWebJobsStorage__accountName', value: storage.name }
+  { name: 'AzureWebJobsStorage__credential', value: 'managedidentity' }
   // No default Azure Functions page on the root: show no more than needed.
   { name: 'AzureWebJobsDisableHomepage', value: 'true' }
-  { name: 'WEBSITE_RUN_FROM_PACKAGE', value: empty(packageUrl) ? defaultPackageUrl : packageUrl }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
   { name: 'APPLICATIONINSIGHTS_AUTHENTICATION_STRING', value: 'Authorization=AAD' }
   { name: 'KS_TENANT', value: ksTenant }
@@ -211,26 +208,41 @@ var baseSettings = [
   { name: 'KS_COMMANDS_BLOB_URL', value: empty(controlPlaneUrl) ? '${storage.properties.primaryEndpoints.blob}commands/commands.json' : '' }
 ]
 
-// The package in this storage account is read with the managed identity (no SAS).
-var packageSettings = empty(packageUrl) ? [
-  { name: 'WEBSITE_RUN_FROM_PACKAGE_BLOB_MI_RESOURCE_ID', value: 'SystemAssigned' }
-] : []
-
-resource app 'Microsoft.Web/sites@2023-12-01' = {
+resource app 'Microsoft.Web/sites@2024-04-01' = {
   name: appName
   location: location
-  kind: 'functionapp'
+  kind: 'functionapp,linux'
   identity: {
     type: 'SystemAssigned'
   }
   properties: {
     serverFarmId: plan.id
     httpsOnly: true
+    functionAppConfig: {
+      // The package lives in this storage account and is read with the managed identity (no SAS).
+      deployment: {
+        storage: {
+          type: 'blobContainer'
+          value: '${storage.properties.primaryEndpoints.blob}releases'
+          authentication: {
+            type: 'SystemAssignedIdentity'
+          }
+        }
+      }
+      scaleAndConcurrency: {
+        maximumInstanceCount: 40
+        instanceMemoryMB: 2048
+      }
+      runtime: {
+        name: 'node'
+        version: nodeVersion
+      }
+    }
     siteConfig: {
       ftpsState: 'Disabled'
       minTlsVersion: '1.2'
       http20Enabled: true
-      appSettings: concat(baseSettings, packageSettings)
+      appSettings: appSettings
     }
   }
 }
@@ -321,5 +333,4 @@ output principalId string = app.identity.principalId
 output functionAppName string = app.name
 output storageAccountName string = storage.name
 output commandsBlobUrl string = '${storage.properties.primaryEndpoints.blob}commands/commands.json'
-output packageBlobUrl string = defaultPackageUrl
 output enforcerKeyId string = enforcerKey.properties.keyUriWithVersion

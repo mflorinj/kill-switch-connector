@@ -5,7 +5,7 @@ is in [infra/main.bicep](../infra/main.bicep):
 
 | Resource | Why |
 |---|---|
-| Function App (Windows, Consumption) with a system-assigned managed identity | Runs a cycle every 30 seconds. No secrets. |
+| Function App (Flex Consumption, Linux, Node 24) with a system-assigned managed identity | Runs a cycle every 30 seconds. No secrets. |
 | Storage account (shared-key access **off**) | Functions host, connector state and audit (tables), the package, and the pilot's commands blob |
 | Key Vault Premium with the connector's own key (EC-HSM P-256, not exportable) | Signs pairing and status requests to the control plane. The Function may only use the key. |
 | Application Insights (Entra authentication only) and Log Analytics | Logs |
@@ -14,9 +14,11 @@ Microsoft Graph permissions are **not** granted by the template. Your administra
 [infra/grant-graph-permissions.sh](../infra/grant-graph-permissions.sh), which lists each one and
 why.
 
-Until the repository is public and has releases, the package is built in Cloud Shell and uploaded to
-the storage account; the Function reads it with its managed identity. Later, "Deploy to Azure" uses
-`azuredeploy.json` and `connector.zip` from a signed public release.
+The connector is installed from a **public release**. Every release holds `azuredeploy.json` (the
+template), `connector.zip` (the package), `install.sh` and `SHA256SUMS`, and GitHub attests (Sigstore)
+that each file was built by this repository's release workflow from that tag. `install.sh` checks the
+SHA-256 and the attestation before it installs anything, so you can see for yourself that the code
+running in your subscription is the published code.
 
 All commands below run in **Azure Cloud Shell** (Bash).
 
@@ -28,11 +30,20 @@ accounts. Every policy must exclude the break-glass accounts.
 
 ## 2. Deploy
 
-```bash
-git clone https://github.com/mflorinj/kill-switch-connector && cd kill-switch-connector
-az group create -n rg-kill-switch -l westeurope
+**Either** the button (latest release):
 
-az deployment group create -g rg-kill-switch -f infra/main.bicep \
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fgithub.com%2Fmflorinj%2Fkill-switch-connector%2Freleases%2Flatest%2Fdownload%2Fazuredeploy.json)
+
+Create a new resource group, fill in the parameters below, and set `uploaderObjectId` to your own
+object id (`az ad signed-in-user show --query id -o tsv`).
+
+**Or** Cloud Shell, with a specific version:
+
+```bash
+VERSION=v0.1.0
+az group create -n rg-kill-switch -l westeurope
+curl -fsSLO https://github.com/mflorinj/kill-switch-connector/releases/download/$VERSION/azuredeploy.json
+az deployment group create -g rg-kill-switch -f azuredeploy.json \
   -p ksTenant=pilot ksEnforcer=pilot-m365 \
      level1GroupId=<group object id> \
      tenantLevel1PolicyIds=<policy object id> \
@@ -43,7 +54,7 @@ az deployment group create -g rg-kill-switch -f infra/main.bicep \
 ```
 
 Note the outputs `principalId`, `functionAppName` and `storageAccountName`. `mode` defaults to
-`report-only`.
+`report-only`. The Function App is created without code; it does nothing until step 4.
 
 ## 3. Grant the Graph permissions
 
@@ -53,16 +64,25 @@ As a Privileged Role Administrator or Global Administrator:
 bash infra/grant-graph-permissions.sh <principalId>
 ```
 
-## 4. Upload the package and start
+## 4. Install the package
 
 ```bash
-bash scripts/package.sh connector.zip
-az storage blob upload --auth-mode login --account-name <storageAccountName> \
-  -c releases -n connector.zip -f connector.zip --overwrite
-az functionapp restart -g rg-kill-switch -n <functionAppName>
+gh auth login        # once: GitHub.com → HTTPS → Login with a web browser (any GitHub account)
+curl -fsSLO https://github.com/mflorinj/kill-switch-connector/releases/download/$VERSION/install.sh
+bash install.sh rg-kill-switch $VERSION
 ```
 
-A new role assignment can take a few minutes to apply. If the upload answers 403, wait and retry.
+`install.sh` downloads `connector.zip`, checks its SHA-256 against `SHA256SUMS` and GitHub's build
+attestation (built by `.github/workflows/release.yml` from `refs/tags/$VERSION`), and only then
+installs it. You can check by hand too:
+
+```bash
+gh attestation verify connector.zip --repo mflorinj/kill-switch-connector \
+  --signer-workflow mflorinj/kill-switch-connector/.github/workflows/release.yml --source-ref refs/tags/$VERSION
+```
+
+**Update:** run `install.sh` again with the new version. Settings, state and the connector's key
+stay as they are.
 
 ## 5. Send commands (pilot, before the control plane)
 
@@ -88,9 +108,10 @@ control plane's public key is built into the release (`src/release/platform-keys
    User on the connector key):
 
    ```bash
-   KEY=$(az deployment group show -g rg-kill-switch -n main --query properties.outputs.enforcerKeyId.value -o tsv)
-   npm ci && npm run build
-   node dist/scripts/pair.js --control-plane <control plane URL> --code <pairing code> --key $KEY
+   KEY=$(az deployment group show -g rg-kill-switch -n azuredeploy --query properties.outputs.enforcerKeyId.value -o tsv)
+   curl -fsSLO https://github.com/mflorinj/kill-switch-connector/releases/download/$VERSION/connector.zip
+   unzip -q -o connector.zip -d ks-connector
+   node ks-connector/dist/scripts/pair.js --control-plane <control plane URL> --code <pairing code> --key $KEY
    ```
 
    It prints `KS_TENANT`, `KS_ENFORCER` and the key's **fingerprint**, and stops if the control
@@ -115,6 +136,7 @@ report-only mode nothing in Microsoft 365 changes, whatever the control plane se
 
 - Audit trail: `az storage entity query --auth-mode login --account-name <storageAccountName> -t killswitchaudit`
 - Logs: Application Insights → Logs → `traces`.
+- Deployment: `az functionapp deployment list -g rg-kill-switch -n <functionAppName> -o table`.
 
 ## 7. Enforce
 

@@ -1,13 +1,18 @@
 name: release
 
-# A tag vX.Y.Z publishes connector.zip and azuredeploy.json (the compiled Bicep template) as a
-# GitHub release, with their SHA-256 in the release notes.
+# A tag vX.Y.Z publishes connector.zip, azuredeploy.json (the compiled Bicep template),
+# install.sh and SHA256SUMS as a GitHub release. GitHub attests (Sigstore) that each file was built
+# by this workflow from that tag; scripts/install.sh checks it before installing anything:
+#   gh attestation verify connector.zip --repo mflorinj/kill-switch-connector \
+#     --signer-workflow mflorinj/kill-switch-connector/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z
 on:
   push:
     tags: ['v*.*.*']
 
 permissions:
   contents: write
+  id-token: write # Sigstore signing of the attestations
+  attestations: write
 
 jobs:
   release:
@@ -24,15 +29,30 @@ jobs:
       - run: |
           az bicep install
           az bicep build --file infra/main.bicep --outfile azuredeploy.json
+      - run: |
+          cp scripts/install.sh install.sh
+          sha256sum connector.zip azuredeploy.json install.sh > SHA256SUMS
+      - name: Attest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            connector.zip
+            azuredeploy.json
+            install.sh
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           {
+            echo "Install or update in Azure Cloud Shell (checks the SHA-256 and the build attestation first):"
+            echo '```'
+            echo "curl -fsSLO https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/install.sh"
+            echo "bash install.sh <resource group> ${TAG}"
+            echo '```'
             echo "SHA-256:"
             echo '```'
-            sha256sum connector.zip azuredeploy.json
+            cat SHA256SUMS
             echo '```'
           } > notes.md
-          gh release create "$TAG" connector.zip azuredeploy.json --title "$TAG" --notes-file notes.md --verify-tag
+          gh release create "$TAG" connector.zip azuredeploy.json install.sh SHA256SUMS --title "$TAG" --notes-file notes.md --verify-tag

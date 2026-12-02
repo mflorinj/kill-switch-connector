@@ -191,6 +191,8 @@ var baseSettings = [
   { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'node' }
   { name: 'WEBSITE_NODE_DEFAULT_VERSION', value: nodeVersion }
   { name: 'AzureWebJobsStorage__accountName', value: storage.name }
+  // No default Azure Functions page on the root: show no more than needed.
+  { name: 'AzureWebJobsDisableHomepage', value: 'true' }
   { name: 'WEBSITE_RUN_FROM_PACKAGE', value: empty(packageUrl) ? defaultPackageUrl : packageUrl }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
   { name: 'APPLICATIONINSIGHTS_AUTHENTICATION_STRING', value: 'Authorization=AAD' }

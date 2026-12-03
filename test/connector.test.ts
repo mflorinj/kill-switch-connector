@@ -763,6 +763,9 @@ test('setup: a new organisation gets both groups and five policies, every one ex
   const lockdown = byName.get('Kill-Switch Level 3 (organisation)') as { grantControls: { builtInControls: string[] }; conditions: { users: { excludeUsers: string[] } } };
   assert.deepEqual(lockdown.grantControls.builtInControls, ['block']);
   assert.ok(lockdown.conditions.users.excludeUsers.includes(BOB), 'the listed accounts keep working in a lockdown');
+  const l2 = byName.get('Kill-Switch Level 2 (organisation)') as { grantControls: { builtInControls?: string[]; authenticationStrength?: { id: string } } };
+  assert.equal(l2.grantControls.authenticationStrength?.id, '00000000-0000-0000-0000-000000000004', 'level 2: phishing-resistant MFA');
+  assert.equal(l2.grantControls.builtInControls, undefined, 'no device management required');
   const layout = stored(store).layout;
   assert.equal(layout.level1Group, GROUP);
   assert.equal(layout.level2Group, GROUP2);

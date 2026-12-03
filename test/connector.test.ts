@@ -866,3 +866,18 @@ test('setup: a group that existed before gets its policy in report-only', async 
   assert.equal(byName.get('Kill-Switch Level 1 (users)')?.state, 'enabledForReportingButNotEnforced');
   assert.equal(byName.get('Kill-Switch Level 2 (users)')?.state, 'enabled', 'the group setup created: on');
 });
+
+test('setup: with security defaults on, a group policy is created in report-only, and it says why', async () => {
+  const { m365, run } = setupFresh();
+  const real = m365.createPolicy.bind(m365);
+  m365.createPolicy = async (body: Record<string, unknown>) => {
+    if (body.state === 'enabled') throw new GraphError(400, 'BadRequest', 'create policy: HTTP 400 BadRequest');
+    return real(body);
+  };
+  await run();
+  const r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  const users = m365.created.filter((p) => String(p.displayName).endsWith('(users)'));
+  assert.deepEqual(users.map((p) => p.state), ['enabledForReportingButNotEnforced', 'enabledForReportingButNotEnforced']);
+  assert.ok(r.errors.some((e) => e.startsWith('note:') && e.includes('security defaults')));
+});

@@ -61,7 +61,13 @@ records what it changes before it changes it, and only ever undoes its own chang
 - Optional: user **level 2 also isolates the user's devices** in Microsoft Defender
   (`defenderIsolate=true`; needs Defender for Endpoint or Defender for Business, and
   `grant-graph-permissions.sh --defender`). Only the devices the connector isolated are released.
-- Requires Entra ID P1 (Conditional Access) for the users Kill-Switch should protect.
+- Requires Entra ID P1 (Conditional Access) for the users Kill-Switch should protect, and
+  **Conditional Access instead of security defaults**: while security defaults are on, Microsoft
+  refuses to switch any policy On. Replace them first with your own policies (at least MFA for
+  everyone and legacy sign-in blocked, both excluding the break-glass accounts), then switch
+  security defaults off. Security defaults also cannot register a security key for a break-glass
+  account. With security defaults still on, setup creates the group policies in report-only and
+  says so.
 - Setup runs in report-only mode too: it is the only change the connector makes in report-only.
 
 ## 2. Deploy

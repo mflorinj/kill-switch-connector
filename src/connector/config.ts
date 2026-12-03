@@ -9,9 +9,20 @@
  * KS_REQUIRE_TWO_FOR_LOCKDOWN      true (default) | false
  * KS_CONTROLLER_KEYS               controller public keys, base64url SPKI, comma-separated.
  *                                  Interim until the setup page (§9.5) enrolls controllers.
- * KS_LEVEL1_GROUP_ID               Entra object id of the Kill-Switch level-1 group
- * KS_TENANT_LEVEL1_POLICY_IDS      Conditional Access policy ids switched on for organisation-wide
- *                                  level 1, comma-separated (optional)
+ * KS_SETUP                         create (default) | off. Find the Kill-Switch groups and policies by
+ *                                  name, and create what is missing (setup.ts, templates.ts)
+ * KS_LEVEL1_GROUP_ID, KS_LEVEL2_GROUP_ID
+ *                                  Entra object ids of the Kill-Switch groups (optional: setup finds or
+ *                                  creates them; a set id wins)
+ * KS_TENANT_LEVEL1_POLICY_IDS, KS_TENANT_LEVEL2_POLICY_IDS, KS_TENANT_LEVEL3_POLICY_IDS
+ *                                  Conditional Access policy ids switched on for organisation-wide
+ *                                  levels 1, 2 and 3, comma-separated (optional, as the groups)
+ * KS_TENANT_LEVEL2_BLOCK_CONSENT   true (default) | false: organisation-wide level 2 also switches
+ *                                  off users' consent to apps
+ * KS_DEFENDER_ISOLATE              false (default) | true: user level 2 also isolates the user's
+ *                                  devices in Microsoft Defender
+ * KS_LOCKDOWN_EXCLUDE_USER_IDS     accounts excluded from the lockdown policy setup creates, besides
+ *                                  the break-glass accounts (optional)
  * KS_BREAK_GLASS_USER_IDS          break-glass accounts' object ids, comma-separated. Never targeted;
  *                                  a policy is only switched on if it excludes all of them.
  * KS_STATE_ENDPOINT                https://<account>.table.core.windows.net
@@ -32,8 +43,15 @@ import type { Mode } from './cycle.ts';
 export interface ConnectorSettings {
   config: EnforcerConfig;
   mode: Mode;
-  level1GroupId: string;
+  setup: 'create' | 'off';
+  level1GroupId?: string;
+  level2GroupId?: string;
   tenantLevel1PolicyIds: string[];
+  tenantLevel2PolicyIds: string[];
+  tenantLevel3PolicyIds: string[];
+  consentAtLevel2: boolean;
+  defenderIsolate: boolean;
+  lockdownExcludeUserIds: string[];
   breakGlassUserIds: string[];
   stateEndpoint?: string;
   controlPlaneUrl?: string;
@@ -82,8 +100,22 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
   const pk = keyMap(platformKeys, 'platform key');
   for (const kid of controllerKeys.keys()) if (pk.has(kid)) throw new Error('a controller key cannot be a platform key');
 
-  const level1GroupId = need('KS_LEVEL1_GROUP_ID');
-  if (!isGuid(level1GroupId)) throw new Error('KS_LEVEL1_GROUP_ID: not an object id');
+  const group = (name: string): string | undefined => {
+    const v = env[name]?.trim();
+    if (!v) return undefined;
+    if (!isGuid(v)) throw new Error(`${name}: not an object id`);
+    return v.toLowerCase();
+  };
+  const level1GroupId = group('KS_LEVEL1_GROUP_ID');
+  const level2GroupId = group('KS_LEVEL2_GROUP_ID');
+  const setupRaw = env.KS_SETUP?.trim() || 'create';
+  if (setupRaw !== 'create' && setupRaw !== 'off') throw new Error('KS_SETUP: create or off');
+  if (setupRaw === 'off' && !level1GroupId) throw new Error('KS_LEVEL1_GROUP_ID is required with KS_SETUP=off');
+  const bool = (name: string, def: boolean): boolean => {
+    const v = env[name]?.trim() || String(def);
+    if (v !== 'true' && v !== 'false') throw new Error(`${name}: true or false`);
+    return v === 'true';
+  };
 
   const guids = (name: string): string[] => {
     const list = (env[name] ?? '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -91,8 +123,11 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
     return [...new Set(list.map((x) => x.toLowerCase()))];
   };
   const tenantLevel1PolicyIds = guids('KS_TENANT_LEVEL1_POLICY_IDS');
+  const tenantLevel2PolicyIds = guids('KS_TENANT_LEVEL2_POLICY_IDS');
+  const tenantLevel3PolicyIds = guids('KS_TENANT_LEVEL3_POLICY_IDS');
   const breakGlassUserIds = guids('KS_BREAK_GLASS_USER_IDS');
-  if (tenantLevel1PolicyIds.length && !breakGlassUserIds.length) {
+  const lockdownExcludeUserIds = guids('KS_LOCKDOWN_EXCLUDE_USER_IDS');
+  if ((tenantLevel1PolicyIds.length || tenantLevel2PolicyIds.length || tenantLevel3PolicyIds.length) && !breakGlassUserIds.length) {
     throw new Error('KS_BREAK_GLASS_USER_IDS: at least one break-glass account is required with organisation-wide policies');
   }
 
@@ -110,8 +145,15 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
       requireTwoForTenantLockdown: twoRaw === 'true',
     },
     mode: modeRaw,
-    level1GroupId: level1GroupId.toLowerCase(),
+    setup: setupRaw,
+    level1GroupId,
+    level2GroupId,
     tenantLevel1PolicyIds,
+    tenantLevel2PolicyIds,
+    tenantLevel3PolicyIds,
+    consentAtLevel2: bool('KS_TENANT_LEVEL2_BLOCK_CONSENT', true),
+    defenderIsolate: bool('KS_DEFENDER_ISOLATE', false),
+    lockdownExcludeUserIds,
     breakGlassUserIds,
     stateEndpoint: env.KS_STATE_ENDPOINT?.trim() || undefined,
     controlPlaneUrl,

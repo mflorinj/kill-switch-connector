@@ -43,13 +43,39 @@ param platformMaxLevel int = 1
 @description('Organisation-wide level 3 needs two controllers.')
 param requireTwoForLockdown bool = true
 
-@description('Object id of the Kill-Switch Level 1 security group.')
-param level1GroupId string
+@description('create: the connector finds its groups and policies by name and creates what is missing (src/connector/templates.ts). off: only the ids below.')
+@allowed([
+  'create'
+  'off'
+])
+param setup string = 'create'
 
-@description('Conditional Access policy ids for organisation-wide level 1, comma-separated (may be empty).')
+@description('Object id of the Kill-Switch Level 1 group. Empty: setup finds or creates it.')
+param level1GroupId string = ''
+
+@description('Object id of the Kill-Switch Level 2 group. Empty: setup finds or creates it.')
+param level2GroupId string = ''
+
+@description('Conditional Access policy ids for organisation-wide level 1, comma-separated. Empty: setup.')
 param tenantLevel1PolicyIds string = ''
 
-@description('Break-glass accounts\' object ids, comma-separated. Required if policies are given.')
+@description('Conditional Access policy ids for organisation-wide level 2, comma-separated. Empty: setup.')
+param tenantLevel2PolicyIds string = ''
+
+@description('Conditional Access policy ids for organisation-wide level 3 (lockdown), comma-separated. Empty: setup.')
+param tenantLevel3PolicyIds string = ''
+
+@description('Organisation-wide level 2 also switches off users\' consent to apps.')
+param blockConsentAtLevel2 bool = true
+
+@description('User level 2 also isolates the user\'s devices in Microsoft Defender (needs Defender for Endpoint or Business, and grant-graph-permissions.sh --defender).')
+param defenderIsolate bool = false
+
+@description('Accounts excluded from the lockdown policy setup creates, besides the break-glass accounts, comma-separated (optional).')
+param lockdownExcludeUserIds string = ''
+
+@description('Break-glass accounts\' object ids, comma-separated. Required: every Kill-Switch policy excludes them.')
+@minLength(36)
 param breakGlassUserIds string
 
 @description('Controller public keys (base64url SPKI), comma-separated. Until the setup page enrolls them.')
@@ -198,8 +224,15 @@ var appSettings = [
   { name: 'KS_MODE', value: mode }
   { name: 'KS_PLATFORM_MAX_LEVEL', value: string(platformMaxLevel) }
   { name: 'KS_REQUIRE_TWO_FOR_LOCKDOWN', value: requireTwoForLockdown ? 'true' : 'false' }
+  { name: 'KS_SETUP', value: setup }
   { name: 'KS_LEVEL1_GROUP_ID', value: level1GroupId }
+  { name: 'KS_LEVEL2_GROUP_ID', value: level2GroupId }
   { name: 'KS_TENANT_LEVEL1_POLICY_IDS', value: tenantLevel1PolicyIds }
+  { name: 'KS_TENANT_LEVEL2_POLICY_IDS', value: tenantLevel2PolicyIds }
+  { name: 'KS_TENANT_LEVEL3_POLICY_IDS', value: tenantLevel3PolicyIds }
+  { name: 'KS_TENANT_LEVEL2_BLOCK_CONSENT', value: blockConsentAtLevel2 ? 'true' : 'false' }
+  { name: 'KS_DEFENDER_ISOLATE', value: defenderIsolate ? 'true' : 'false' }
+  { name: 'KS_LOCKDOWN_EXCLUDE_USER_IDS', value: lockdownExcludeUserIds }
   { name: 'KS_BREAK_GLASS_USER_IDS', value: breakGlassUserIds }
   { name: 'KS_CONTROLLER_KEYS', value: controllerKeys }
   { name: 'KS_STATE_ENDPOINT', value: storage.properties.primaryEndpoints.table }

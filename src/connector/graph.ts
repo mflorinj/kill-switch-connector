@@ -6,8 +6,12 @@
  * - GroupMember.ReadWrite.All — membership of the Kill-Switch groups.
  * - User.RevokeSessions.All — sign a user out everywhere.
  * - Policy.Read.All and Policy.ReadWrite.ConditionalAccess — read the Kill-Switch policies and switch
- *   them on and off (organisation-wide levels). The connector never creates, edits or deletes a
- *   policy's conditions; it only changes its state.
+ *   them on and off (organisation-wide levels). Setup creates the Kill-Switch policies once from the
+ *   templates in templates.ts; after that the connector never edits or deletes a policy's
+ *   conditions, it only changes its state.
+ * - Group.Create — setup creates the two Kill-Switch groups once.
+ * - Policy.ReadWrite.Authorization — organisation-wide level 2 switches off users' consent to apps.
+ * - Directory.Read.All — only with Defender isolation: a user's devices.
  */
 import { POLICY_STATES, type PolicyState } from './state.ts';
 import { GRAPH_RESOURCE, type TokenProvider } from './tokens.ts';
@@ -39,6 +43,11 @@ export interface PolicyInfo {
   excludeUsers: string[];
 }
 
+export interface NamedObject {
+  id: string;
+  displayName: string;
+}
+
 export interface M365 {
   getPolicy(policyId: string): Promise<PolicyInfo>;
   setPolicyState(policyId: string, state: PolicyState): Promise<void>;
@@ -46,6 +55,16 @@ export interface M365 {
   addGroupMember(groupId: string, userId: string): Promise<void>;
   removeGroupMember(groupId: string, userId: string): Promise<void>;
   revokeSessions(userId: string): Promise<void>;
+  /** Setup: groups and policies with exactly this name. */
+  findGroups(displayName: string): Promise<NamedObject[]>;
+  findPolicies(displayName: string): Promise<NamedObject[]>;
+  createGroup(displayName: string, description: string): Promise<string>;
+  createPolicy(body: Record<string, unknown>): Promise<string>;
+  /** Permission grant policies that let users consent to apps ([] = users cannot consent). */
+  getUserConsent(): Promise<string[]>;
+  setUserConsent(policyIds: string[]): Promise<void>;
+  /** The Entra device ids of a user's registered and owned devices. */
+  userDeviceIds(userId: string): Promise<string[]>;
 }
 
 function requireGuid(id: string, what: string): string {
@@ -163,6 +182,83 @@ export class GraphClient implements M365 {
     if (!POLICY_STATES.includes(state)) throw new GraphError(0, 'bad_state', 'unknown policy state');
     const res = await this.call('PATCH', `${BASE}/identity/conditionalAccess/policies/${id}`, { state });
     if (!res.ok) await this.fail(res, 'set policy state');
+  }
+
+  async findGroups(displayName: string): Promise<NamedObject[]> {
+    const name = displayName.replace(/'/g, "''");
+    const res = await this.call('GET', `${BASE}/groups?$filter=${encodeURIComponent(`displayName eq '${name}'`)}&$select=id,displayName`);
+    if (!res.ok) await this.fail(res, 'find groups');
+    const b = (await res.json()) as { value?: { id?: unknown; displayName?: unknown }[] };
+    return (b.value ?? [])
+      .filter((g) => typeof g.id === 'string' && isGuid(g.id) && g.displayName === displayName)
+      .map((g) => ({ id: (g.id as string).toLowerCase(), displayName }));
+  }
+
+  async findPolicies(displayName: string): Promise<NamedObject[]> {
+    const out: NamedObject[] = [];
+    let url: string | undefined = `${BASE}/identity/conditionalAccess/policies?$select=id,displayName`;
+    for (let page = 0; url; page++) {
+      if (page >= MAX_PAGES) throw new GraphError(0, 'too_many_pages', 'too many policies');
+      const res = await this.call('GET', url);
+      if (!res.ok) await this.fail(res, 'list policies');
+      const b = (await res.json()) as { value?: { id?: unknown; displayName?: unknown }[]; '@odata.nextLink'?: unknown };
+      for (const p of b.value ?? []) {
+        if (typeof p.id === 'string' && isGuid(p.id) && p.displayName === displayName) out.push({ id: p.id.toLowerCase(), displayName });
+      }
+      const next = b['@odata.nextLink'];
+      url = typeof next === 'string' ? next : undefined;
+    }
+    return out;
+  }
+
+  async createGroup(displayName: string, description: string): Promise<string> {
+    const nick = `ks-${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`.slice(0, 60);
+    const res = await this.call('POST', `${BASE}/groups`, {
+      displayName,
+      description,
+      mailEnabled: false,
+      mailNickname: nick,
+      securityEnabled: true,
+    });
+    if (!res.ok) await this.fail(res, 'create group');
+    const b = (await res.json()) as { id?: unknown };
+    if (typeof b.id !== 'string' || !isGuid(b.id)) throw new GraphError(0, 'bad_answer', 'create group: no id');
+    return b.id.toLowerCase();
+  }
+
+  async createPolicy(body: Record<string, unknown>): Promise<string> {
+    const res = await this.call('POST', `${BASE}/identity/conditionalAccess/policies`, body);
+    if (!res.ok) await this.fail(res, 'create policy');
+    const b = (await res.json()) as { id?: unknown };
+    if (typeof b.id !== 'string' || !isGuid(b.id)) throw new GraphError(0, 'bad_answer', 'create policy: no id');
+    return b.id.toLowerCase();
+  }
+
+  async getUserConsent(): Promise<string[]> {
+    const res = await this.call('GET', `${BASE}/policies/authorizationPolicy?$select=permissionGrantPolicyIdsAssignedToDefaultUserRole`);
+    if (!res.ok) await this.fail(res, 'read consent policy');
+    const b = (await res.json()) as { permissionGrantPolicyIdsAssignedToDefaultUserRole?: unknown };
+    const ids = b.permissionGrantPolicyIdsAssignedToDefaultUserRole;
+    if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) throw new GraphError(0, 'bad_answer', 'consent policy: unexpected shape');
+    return ids as string[];
+  }
+
+  async setUserConsent(policyIds: string[]): Promise<void> {
+    if (!policyIds.every((x) => /^[A-Za-z0-9._-]{1,120}$/.test(x))) throw new GraphError(0, 'bad_id', 'bad permission grant policy id');
+    const res = await this.call('PATCH', `${BASE}/policies/authorizationPolicy`, { permissionGrantPolicyIdsAssignedToDefaultUserRole: policyIds });
+    if (!res.ok) await this.fail(res, 'set consent policy');
+  }
+
+  async userDeviceIds(userId: string): Promise<string[]> {
+    const u = requireGuid(userId, 'user id');
+    const ids = new Set<string>();
+    for (const rel of ['registeredDevices', 'ownedDevices']) {
+      const res = await this.call('GET', `${BASE}/users/${u}/${rel}/microsoft.graph.device?$select=deviceId&$top=100`);
+      if (!res.ok) await this.fail(res, `list ${rel}`);
+      const b = (await res.json()) as { value?: { deviceId?: unknown }[] };
+      for (const d of b.value ?? []) if (typeof d.deviceId === 'string' && isGuid(d.deviceId)) ids.add(d.deviceId.toLowerCase());
+    }
+    return [...ids].sort();
   }
 
   async revokeSessions(userId: string): Promise<void> {

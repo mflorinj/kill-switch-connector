@@ -46,7 +46,11 @@ Kill-Switch would switch on. Break-glass accounts are always excluded.
 | Report-only mode (default) | Implemented |
 | State and audit in your own storage account (Table Storage, managed identity) | Implemented |
 | Level 1 for the whole organisation (your Conditional Access policies switched on, break-glass checked) | Implemented |
-| Level 2 and 3 | Not yet: level 1 measures applied, reported as partial |
+| Level 2 for a user (Kill-Switch Level 2 group, blocked by Conditional Access, sessions revoked; optionally devices isolated in Microsoft Defender) | Implemented |
+| Level 2 for the whole organisation (its policies switched on, users' consent to apps off) | Implemented |
+| Level 3 for the whole organisation (lockdown policy: every sign-in blocked except break-glass) | Implemented |
+| Setup: the groups and policies created from [templates](src/connector/templates.ts) on the first run, or found by name | Implemented |
+| Stop mail forwarding out of the organisation (Exchange) | Not yet |
 | Group scopes | Not yet: kept in the state and reported, not enforced |
 | Azure deployment ([infra/main.bicep](infra/main.bicep), [docs/DEPLOY.md](docs/DEPLOY.md)): Flex Consumption, Node 24, "Deploy to Azure", attested releases installed with `install.sh` | Implemented |
 | Control plane link: own key in your Key Vault, signed status and heartbeat (§6–7), pairing (§9.4, `scripts/pair.ts`) | Implemented |

@@ -1,10 +1,13 @@
 export { runCycle, type CycleDeps, type CycleReport, type Mode } from './cycle.ts';
 export { loadSettings, type ConnectorSettings } from './config.ts';
-export { GraphClient, GraphError, isGuid, type M365, type PolicyInfo } from './graph.ts';
-export { planTenant, planUsers, desiredUserLevels, enforceableLevel, HIGHEST_ENFORCED_LEVEL, type TenantPlan, type UserPlan } from './plan.ts';
+export { GraphClient, GraphError, isGuid, type M365, type NamedObject, type PolicyInfo } from './graph.ts';
+export { DefenderClient, DEFENDER_RESOURCE, type Defender } from './defender.ts';
+export { ensureLayout, layoutComplete, mergeLayout, emptyLayout } from './setup.ts';
+export { GROUP_NAMES, POLICY_NAMES, policyTemplate } from './templates.ts';
+export { planTenant, planUsers, desiredUserLevels, enforceableLevel, type LevelledPolicy, type TenantPlan, type UserPlan } from './plan.ts';
 export { ControlPlaneSource, FileCommandSource, pairWithControlPlane, type CommandSource } from './source.ts';
 export { FileEnforcerKey, KeyVaultEnforcerKey, p1363ToDer, VAULT_RESOURCE, type EnforcerKey } from './enforcer-key.ts';
-export { ConflictError, emptyState, FileStateStore, MemoryStateStore, parseState, type ConnectorState, type PolicyState, type StateStore } from './state.ts';
+export { ConflictError, emptyState, FileStateStore, MemoryStateStore, parseState, type ConnectorState, type Layout, type PolicyState, type StateStore } from './state.ts';
 export { TableStateStore } from './table-store.ts';
 export { AzureCliTokens, ManagedIdentityTokens, type TokenProvider } from './tokens.ts';
 export { BlobCommandSource } from './blob-source.ts';

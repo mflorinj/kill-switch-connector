@@ -14,6 +14,24 @@ export interface AppliedUser {
   /** Level enforced for this user in Microsoft 365. */
   level: Level;
   at: string;
+  /** The connector put the user in the level-2 group (recorded before it does). */
+  l2?: true;
+}
+
+/** A Defender device the connector isolated (recorded before it does). */
+export interface IsolatedMachine {
+  user: string;
+  at: string;
+}
+
+/** The Kill-Switch groups and policies in this tenant, found or created by the connector (setup.ts). */
+export interface Layout {
+  level1Group?: string;
+  level2Group?: string;
+  /** Policies targeting the groups (always on; an empty group is not affected). */
+  userPolicies: string[];
+  /** Organisation-wide policies, switched on at their level and above. */
+  tenantPolicies: { 1: string[]; 2: string[]; 3: string[] };
 }
 
 export type PolicyState = 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced';
@@ -31,6 +49,12 @@ export interface ConnectorState extends EnforcerState {
   applied: Record<string, AppliedUser>;
   /** Conditional Access policy id → the connector switched it on (organisation-wide levels). */
   policies: Record<string, AppliedPolicy>;
+  /** User consent to apps: the connector switched it off (organisation-wide level 2). */
+  consent?: { previous: string[]; at: string };
+  /** Defender machine id → the connector isolated it (user level 2, optional). */
+  isolated?: Record<string, IsolatedMachine>;
+  /** What setup found or created. Settings with ids take precedence. */
+  layout?: Layout;
 }
 
 export interface AuditEntry {
@@ -91,8 +115,8 @@ export function parseState(text: string): ConnectorState {
   }
   const applied: ConnectorState['applied'] = {};
   for (const [k, a] of Object.entries(v.applied)) {
-    if (!isObj(a) || !isLevel(a.level) || typeof a.at !== 'string') throw new Error(`state: bad applied for ${k}`);
-    applied[k] = { level: a.level, at: a.at };
+    if (!isObj(a) || !isLevel(a.level) || typeof a.at !== 'string' || (a.l2 !== undefined && a.l2 !== true)) throw new Error(`state: bad applied for ${k}`);
+    applied[k] = a.l2 ? { level: a.level, at: a.at, l2: true } : { level: a.level, at: a.at };
   }
   const policies: ConnectorState['policies'] = {};
   if (v.policies !== undefined) {
@@ -104,7 +128,47 @@ export function parseState(text: string): ConnectorState {
       policies[k] = { previous: a.previous, at: a.at };
     }
   }
-  return { v: 1, lastSeq: v.lastSeq as number, levels, applied, policies };
+  const out: ConnectorState = { v: 1, lastSeq: v.lastSeq as number, levels, applied, policies };
+  if (v.consent !== undefined) {
+    const c = v.consent;
+    if (!isObj(c) || !Array.isArray(c.previous) || !c.previous.every((x) => typeof x === 'string') || typeof c.at !== 'string') {
+      throw new Error('state: bad consent record');
+    }
+    out.consent = { previous: [...(c.previous as string[])], at: c.at };
+  }
+  if (v.isolated !== undefined) {
+    if (!isObj(v.isolated)) throw new Error('state: bad isolated');
+    const iso: Record<string, IsolatedMachine> = {};
+    for (const [k, m] of Object.entries(v.isolated)) {
+      if (!isObj(m) || typeof m.user !== 'string' || typeof m.at !== 'string') throw new Error(`state: bad isolated record for ${k}`);
+      iso[k] = { user: m.user, at: m.at };
+    }
+    out.isolated = iso;
+  }
+  if (v.layout !== undefined) out.layout = parseLayout(v.layout);
+  return out;
+}
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function parseLayout(l: unknown): Layout {
+  const ids = (x: unknown, what: string): string[] => {
+    if (!Array.isArray(x) || !x.every((y) => typeof y === 'string' && GUID.test(y))) throw new Error(`state: bad layout ${what}`);
+    return [...(x as string[])];
+  };
+  const one = (x: unknown, what: string): string | undefined => {
+    if (x === undefined) return undefined;
+    if (typeof x !== 'string' || !GUID.test(x)) throw new Error(`state: bad layout ${what}`);
+    return x;
+  };
+  if (!isObj(l) || !isObj(l.tenantPolicies)) throw new Error('state: bad layout');
+  const tp = l.tenantPolicies;
+  return {
+    level1Group: one(l.level1Group, 'level1Group'),
+    level2Group: one(l.level2Group, 'level2Group'),
+    userPolicies: ids(l.userPolicies, 'userPolicies'),
+    tenantPolicies: { 1: ids(tp['1'], 'tenant 1'), 2: ids(tp['2'], 'tenant 2'), 3: ids(tp['3'], 'tenant 3') },
+  };
 }
 
 export class MemoryStateStore implements StateStore {

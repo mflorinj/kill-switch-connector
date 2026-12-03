@@ -6,6 +6,7 @@ import { app, type InvocationContext, type Timer } from '@azure/functions';
 import {
   BlobCommandSource,
   ControlPlaneSource,
+  DefenderClient,
   FileCommandSource,
   GraphClient,
   KeyVaultEnforcerKey,
@@ -38,6 +39,7 @@ const source: CommandSource = settings.controlPlaneUrl
       ? new FileCommandSource(settings.commandsFile)
       : { fetch: async () => [] };
 const m365 = new GraphClient(tokens);
+const defender = settings.defenderIsolate ? new DefenderClient(tokens) : null;
 // One per instance: report-only audits a repeated "would do" once, not every 30 seconds.
 const reportOnlyMemo: { last?: string; at?: number } = {};
 const rejectionMemo = new Map<string, number>();
@@ -49,8 +51,15 @@ app.timer('cycle', {
     const report = await runCycle({
       config: settings.config,
       mode: settings.mode,
+      setup: settings.setup,
       level1GroupId: settings.level1GroupId,
+      level2GroupId: settings.level2GroupId,
       tenantLevel1PolicyIds: settings.tenantLevel1PolicyIds,
+      tenantLevel2PolicyIds: settings.tenantLevel2PolicyIds,
+      tenantLevel3PolicyIds: settings.tenantLevel3PolicyIds,
+      consentAtLevel2: settings.consentAtLevel2,
+      defender,
+      lockdownExcludeUserIds: settings.lockdownExcludeUserIds,
       breakGlassUserIds: settings.breakGlassUserIds,
       store,
       source,

@@ -28,6 +28,9 @@ type State = 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced';
 
 const allApps = { includeApplications: ['All'] };
 
+/** Microsoft's built-in authentication strength "Phishing-resistant MFA". */
+export const PHISHING_RESISTANT_MFA = '00000000-0000-0000-0000-000000000004';
+
 /**
  * @param groups      the Kill-Switch groups' object ids
  * @param breakGlass  break-glass accounts: excluded from every policy
@@ -71,11 +74,17 @@ export function policyTemplate(
         },
       };
     case 'tenant2':
-      // Level 2 for everyone: only from the organisation's managed devices.
+      // Level 2 for everyone: only phishing-resistant MFA (passkey or FIDO2 key) and a new sign-in
+      // every hour. No device management needed: stolen passwords, phished codes and stolen
+      // sessions stop working, people with a passkey keep working from their own devices.
       return {
         ...base,
         conditions: { clientAppTypes: ['all'], applications: allApps, users: users({ includeUsers: ['All'] }) },
-        grantControls: { operator: 'OR', builtInControls: ['compliantDevice', 'domainJoinedDevice'] },
+        grantControls: { operator: 'OR', authenticationStrength: { id: PHISHING_RESISTANT_MFA } },
+        sessionControls: {
+          signInFrequency: { isEnabled: true, value: 1, type: 'hours', frequencyInterval: 'timeBased', authenticationType: 'primaryAndSecondaryAuthentication' },
+          persistentBrowser: { isEnabled: true, mode: 'never' },
+        },
       };
     case 'tenant3':
       // Level 3 (lockdown): no sign-in, except the break-glass accounts and the listed accounts.

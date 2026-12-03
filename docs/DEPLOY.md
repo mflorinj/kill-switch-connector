@@ -39,7 +39,7 @@ before you install:
 | Policy `Kill-Switch Level 1 (users)` | Members of the level-1 group: a new sign-in with MFA every time | **On** (the group is empty) |
 | Policy `Kill-Switch Level 2 (users)` | Members of the level-2 group: sign-in blocked | **On** (the group is empty) |
 | Policy `Kill-Switch Level 1 (organisation)` | Everyone: MFA, a new sign-in every hour, no persistent browser sessions | Off |
-| Policy `Kill-Switch Level 2 (organisation)` | Everyone: only from compliant or hybrid-joined devices | Off |
+| Policy `Kill-Switch Level 2 (organisation)` | Everyone: only phishing-resistant MFA (passkey or FIDO2 key), a new sign-in every hour. No device management needed | Off |
 | Policy `Kill-Switch Level 3 (organisation)` | Lockdown: every sign-in blocked | Off |
 
 Every policy excludes the break-glass accounts; lockdown also excludes the accounts in
@@ -50,9 +50,12 @@ records what it changes before it changes it, and only ever undoes its own chang
 - **Already have some of them?** Groups and policies with exactly these names are used, not
   created again. A group policy created for a group that already existed starts in Report-only; switch
   it On yourself. Ids in the settings (`level1GroupId`, `tenantLevel1PolicyIds`, …) always win.
-- **Change them** in the Entra admin centre as you like (for example a milder level 2 if you do not
-  manage devices with Intune: level 2 for the whole organisation then lets nobody but the break-glass
-  accounts in). Keep the names and the break-glass exclusions.
+- **Change them** in the Entra admin centre as you like (for example a stricter level 2 that only
+  allows managed devices, if you manage them with Intune). Keep the names and the break-glass
+  exclusions.
+- **Before level 2 for the whole organisation:** people without a passkey (for example in Microsoft
+  Authenticator) or a FIDO2 key cannot sign in while it is in force. Let the people who must keep
+  working register one first.
 - Organisation-wide **level 2 also switches off users' consent to apps** (`blockConsentAtLevel2`),
   and gives it back as it was when the level ends.
 - Optional: user **level 2 also isolates the user's devices** in Microsoft Defender

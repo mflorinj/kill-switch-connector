@@ -189,6 +189,46 @@ users), and nobody can keep a dead enforcer looking alive. The control plane sho
 heartbeat as an alarm; the enforcer does **not** change anything when it loses the control plane
 (fail-open for availability, the levels already in force stay in force).
 
+### 6.1 Signals
+
+An enforcer may tell the control plane what it has seen, for example an application's own security
+alarm. A signal is **never a command**: at most it suggests a level, which the control plane turns
+into a draft that a controller must sign (§4). The control plane does not sign a draft that came from
+a signal on its own, also within its limit.
+
+```json
+{
+  "request": {
+    "v": 1,
+    "type": "signal",
+    "enforcer": "<enforcer id>",
+    "signal": {
+      "id": "<8–80 of [A-Za-z0-9_-], the same for the same event>",
+      "source": "<who saw it, [a-z0-9_-]{1,40}>",
+      "kind": "<what it is, [a-z0-9_]{1,40}; also the reason code of the draft>",
+      "scope": { "type": "user", "id": "<Entra object id>" },
+      "level": 1,
+      "occurredAt": "2026-12-03T12:00:00.000Z",
+      "count": 60,
+      "windowMin": 15,
+      "country": null,
+      "label": { "name": "Anna Hansen", "upn": "anna@example.com" }
+    },
+    "at": "2026-12-03T12:00:00.100Z",
+    "nonce": "<128 random bits, base64url>"
+  },
+  "sig": "<base64url DER>"
+}
+```
+
+- Signed like a status (§6), with the same freshness rules; `at` must be later than the enforcer's
+  previous signal.
+- `level` 0 is information only; 1–3 is a suggestion. `count`, `windowMin`, `country` (two letters)
+  and `label` may be `null`. `label` is for people only, like a command's label: never content.
+- The same `id` twice is one signal (several instances, retries). The control plane may limit how
+  many signals an enforcer sends and refuses the rest (`429`).
+- Transport: `POST {control plane}/v1/enforcers/{enforcer}/signals` → `202 { "accepted": true, … }`.
+
 ## 7. Transport
 
 Enforcer-initiated, outbound only, over HTTPS:

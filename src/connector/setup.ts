@@ -7,8 +7,10 @@
  * - Ids in the settings win over names (an organisation that built its own keeps them).
  * - Two objects with the same Kill-Switch name: neither is used, and it is reported.
  * - Nothing is created without at least one break-glass account; every policy excludes them all.
- * - A group policy is created on only together with a new (empty) group; with a group that already
- *   existed it is created in report-only, and the organisation switches it on.
+ * - A group policy is created on only for a group setup created itself (empty); with a group that
+ *   already existed it is created in report-only, and the organisation switches it on.
+ * - Microsoft takes a moment to show a new group to Conditional Access: a group's policy is created
+ *   in the cycle after the group.
  */
 import type { M365 } from './graph.ts';
 import type { Layout } from './state.ts';
@@ -37,7 +39,16 @@ export function mergeLayout(stored: Layout | undefined, o: LayoutOverrides): Lay
     level2Group: o.level2Group ?? s.level2Group,
     userPolicies: [...s.userPolicies],
     tenantPolicies: { 1: pick(1), 2: pick(2), 3: pick(3) },
+    ...(s.created ? { created: { ...s.created } } : {}),
   };
+}
+
+/** A group or policy setup created less than this long ago may not be visible everywhere yet. */
+export const NEW_OBJECT_GRACE_MS = 10 * 60_000;
+
+export function recentlyCreated(l: Layout, id: string, nowMs: number): boolean {
+  const at = l.created?.[id];
+  return Boolean(at && nowMs - Date.parse(at) < NEW_OBJECT_GRACE_MS);
 }
 
 /** Whether setup has anything left to find or create. */
@@ -48,9 +59,15 @@ export function layoutComplete(l: Layout): boolean {
 export async function ensureLayout(
   m365: M365,
   current: Layout,
-  { create, breakGlass, lockdownExclude = [] }: { create: boolean; breakGlass: string[]; lockdownExclude?: string[] },
+  { create, breakGlass, lockdownExclude = [], now = Date.now }: { create: boolean; breakGlass: string[]; lockdownExclude?: string[]; now?: () => number },
 ): Promise<SetupResult> {
-  const layout: Layout = { ...current, userPolicies: [...current.userPolicies], tenantPolicies: { 1: [...current.tenantPolicies[1]], 2: [...current.tenantPolicies[2]], 3: [...current.tenantPolicies[3]] } };
+  const layout: Layout = {
+    ...current,
+    userPolicies: [...current.userPolicies],
+    tenantPolicies: { 1: [...current.tenantPolicies[1]], 2: [...current.tenantPolicies[2]], 3: [...current.tenantPolicies[3]] },
+    created: { ...(current.created ?? {}) },
+  };
+  const at = () => new Date(now()).toISOString();
   const created: string[] = [];
   const problems: string[] = [];
   const newGroup: { 1: boolean; 2: boolean } = { 1: false, 2: false };
@@ -64,7 +81,9 @@ export async function ensureLayout(
     } else if (found.length === 1) {
       layout[field] = found[0].id;
     } else if (create) {
-      layout[field] = await m365.createGroup(GROUP_NAMES[level], GROUP_DESCRIPTIONS[level]);
+      const id = await m365.createGroup(GROUP_NAMES[level], GROUP_DESCRIPTIONS[level]);
+      layout[field] = id;
+      (layout.created as Record<string, string>)[id] = at();
       newGroup[level] = true;
       created.push(`group ${GROUP_NAMES[level]} ${layout[field]}`);
     } else {
@@ -98,13 +117,18 @@ export async function ensureLayout(
       problems.push('setup: no break-glass account configured (KS_BREAK_GLASS_USER_IDS); no policy created');
       continue;
     }
-    if (w.group && !layout[w.group === 1 ? 'level1Group' : 'level2Group']) continue; // reported above
-    const state = w.group ? (newGroup[w.group] ? 'enabled' : 'enabledForReportingButNotEnforced') : 'disabled';
+    const groupId = w.group ? layout[w.group === 1 ? 'level1Group' : 'level2Group'] : undefined;
+    if (w.group && !groupId) continue; // reported above
+    if (w.group && newGroup[w.group]) continue; // next cycle, once Conditional Access can see the group
+    const ours = Boolean(groupId && layout.created?.[groupId]);
+    const state = w.group ? (ours ? 'enabled' : 'enabledForReportingButNotEnforced') : 'disabled';
     const id = await m365.createPolicy(
       policyTemplate(w.key, { groups: { 1: layout.level1Group, 2: layout.level2Group }, breakGlass, lockdownExclude, state }),
     );
     w.put(id);
+    (layout.created as Record<string, string>)[id] = at();
     created.push(`policy ${POLICY_NAMES[w.key]} ${id} (${state})`);
   }
+  if (!Object.keys(layout.created ?? {}).length) delete layout.created;
   return { layout, created, problems };
 }

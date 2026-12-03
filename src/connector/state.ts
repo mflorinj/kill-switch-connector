@@ -32,6 +32,8 @@ export interface Layout {
   userPolicies: string[];
   /** Organisation-wide policies, switched on at their level and above. */
   tenantPolicies: { 1: string[]; 2: string[]; 3: string[] };
+  /** Groups and policies setup created, and when (Microsoft takes a while to show new objects). */
+  created?: Record<string, string>;
 }
 
 export type PolicyState = 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced';
@@ -163,12 +165,22 @@ function parseLayout(l: unknown): Layout {
   };
   if (!isObj(l) || !isObj(l.tenantPolicies)) throw new Error('state: bad layout');
   const tp = l.tenantPolicies;
-  return {
+  const out: Layout = {
     level1Group: one(l.level1Group, 'level1Group'),
     level2Group: one(l.level2Group, 'level2Group'),
     userPolicies: ids(l.userPolicies, 'userPolicies'),
     tenantPolicies: { 1: ids(tp['1'], 'tenant 1'), 2: ids(tp['2'], 'tenant 2'), 3: ids(tp['3'], 'tenant 3') },
   };
+  if (l.created !== undefined) {
+    if (!isObj(l.created)) throw new Error('state: bad layout created');
+    const created: Record<string, string> = {};
+    for (const [k, at] of Object.entries(l.created)) {
+      if (!GUID.test(k) || typeof at !== 'string') throw new Error('state: bad layout created');
+      created[k] = at;
+    }
+    out.created = created;
+  }
+  return out;
 }
 
 export class MemoryStateStore implements StateStore {

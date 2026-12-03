@@ -8,9 +8,11 @@ import {
   ControlPlaneSource,
   loadSettings,
   MemoryStateStore,
+  parseState,
   runCycle,
   TableStateStore,
   type CommandSource,
+  type Defender,
   type M365,
   type PolicyInfo,
   type PolicyState,
@@ -19,6 +21,7 @@ import { fingerprintOf, kidOf, signBytes, signingBytes, spkiDer, type EnforcerCo
 
 const T0 = Date.parse('2026-12-01T10:00:00.000Z');
 const GROUP = '0b7c2a1e-1111-4111-8111-111111111111';
+const GROUP2 = '0b7c2a1e-2222-4222-8222-222222222222';
 const ALICE = '5f2b6c1e-0000-4000-8000-000000000001';
 const BOB = '5f2b6c1e-0000-4000-8000-000000000002';
 const GLASS = '9e9e9e9e-0000-4000-8000-00000000b6a5';
@@ -74,12 +77,20 @@ function command(
 
 class FakeM365 implements M365 {
   members = new Set<string>();
+  members2 = new Set<string>();
   calls: string[] = [];
   failAdd = false;
   failEnable = false;
+  consent: string[] = ['microsoft-user-default-low'];
+  devices = new Map<string, string[]>();
+  groups: { id: string; displayName: string }[] = [];
+  created: Record<string, unknown>[] = [];
   policies = new Map<string, PolicyInfo>([
     [POLICY, { id: POLICY, displayName: 'Kill-Switch Level 1 (organisation)', state: 'enabledForReportingButNotEnforced', excludeUsers: [GLASS] }],
   ]);
+  private set(g: string): Set<string> {
+    return g === GROUP2 ? this.members2 : this.members;
+  }
   async getPolicy(id: string): Promise<PolicyInfo> {
     const p = this.policies.get(id);
     if (!p) throw new Error('no such policy');
@@ -91,20 +102,50 @@ class FakeM365 implements M365 {
     const p = this.policies.get(id);
     if (p) p.state = state;
   }
-  async listGroupUserIds(): Promise<Set<string>> {
-    return new Set(this.members);
+  async listGroupUserIds(g: string): Promise<Set<string>> {
+    return new Set(this.set(g));
   }
-  async addGroupMember(_g: string, u: string): Promise<void> {
+  async addGroupMember(g: string, u: string): Promise<void> {
     if (this.failAdd) throw new Error('graph down');
-    this.calls.push(`add ${u}`);
-    this.members.add(u);
+    this.calls.push(g === GROUP2 ? `add2 ${u}` : `add ${u}`);
+    this.set(g).add(u);
   }
-  async removeGroupMember(_g: string, u: string): Promise<void> {
-    this.calls.push(`remove ${u}`);
-    this.members.delete(u);
+  async removeGroupMember(g: string, u: string): Promise<void> {
+    this.calls.push(g === GROUP2 ? `remove2 ${u}` : `remove ${u}`);
+    this.set(g).delete(u);
   }
   async revokeSessions(u: string): Promise<void> {
     this.calls.push(`revoke ${u}`);
+  }
+  async findGroups(name: string) {
+    return this.groups.filter((g) => g.displayName === name);
+  }
+  async findPolicies(name: string) {
+    return [...this.policies.values()].filter((p) => p.displayName === name).map((p) => ({ id: p.id, displayName: p.displayName }));
+  }
+  async createGroup(name: string): Promise<string> {
+    const id = name.endsWith('2') ? GROUP2 : GROUP;
+    this.groups.push({ id, displayName: name });
+    this.calls.push(`create group ${name}`);
+    return id;
+  }
+  async createPolicy(body: Record<string, unknown>): Promise<string> {
+    const id = `cc000000-0000-4000-8000-${String(this.created.length + 1).padStart(12, '0')}`;
+    this.created.push(body);
+    const users = (body.conditions as { users: { excludeUsers: string[] } }).users;
+    this.policies.set(id, { id, displayName: String(body.displayName), state: body.state as PolicyState, excludeUsers: [...users.excludeUsers] });
+    this.calls.push(`create policy ${String(body.displayName)} ${String(body.state)}`);
+    return id;
+  }
+  async getUserConsent(): Promise<string[]> {
+    return [...this.consent];
+  }
+  async setUserConsent(ids: string[]): Promise<void> {
+    this.calls.push(`consent ${ids.join(',') || 'none'}`);
+    this.consent = [...ids];
+  }
+  async userDeviceIds(u: string): Promise<string[]> {
+    return this.devices.get(u) ?? [];
   }
 }
 
@@ -513,4 +554,276 @@ test('a rejected command that stays in the source is audited once, and again aft
   const r = await run();
   assert.deepEqual(r.decisions.map((d) => d.code), ['expired']);
   assert.equal(store.audit.filter((e) => e.code === 'expired').length, 2);
+});
+
+// ---------- Levels 2 and 3, setup ----------
+
+class FakeDefender implements Defender {
+  machines = new Map<string, string[]>();
+  calls: string[] = [];
+  async machinesForDevice(dev: string): Promise<string[]> {
+    return this.machines.get(dev) ?? [];
+  }
+  async isolate(m: string): Promise<void> {
+    this.calls.push(`isolate ${m}`);
+  }
+  async release(m: string): Promise<void> {
+    this.calls.push(`release ${m}`);
+  }
+}
+
+const P2 = 'aa11bb22-0000-4000-8000-0000000000c2';
+const P3 = 'aa11bb22-0000-4000-8000-0000000000c3';
+const DEV = 'dddddddd-0000-4000-8000-000000000001';
+const MACHINE = 'a'.repeat(40);
+
+function setupL2(mode: 'enforce' | 'report-only' = 'enforce', o: { defender?: boolean; consent?: boolean } = {}) {
+  const store = new MemoryStateStore();
+  const m365 = new FakeM365();
+  m365.policies.set(P2, { id: P2, displayName: 'Kill-Switch Level 2 (organisation)', state: 'disabled', excludeUsers: [GLASS] });
+  m365.policies.set(P3, { id: P3, displayName: 'Kill-Switch Level 3 (organisation)', state: 'disabled', excludeUsers: [GLASS] });
+  const defender = o.defender ? new FakeDefender() : null;
+  const source = new Queue();
+  let now = T0;
+  const run = () =>
+    runCycle({
+      config: config(),
+      mode,
+      level1GroupId: GROUP,
+      level2GroupId: GROUP2,
+      tenantLevel1PolicyIds: [POLICY],
+      tenantLevel2PolicyIds: [P2],
+      tenantLevel3PolicyIds: [P3],
+      consentAtLevel2: o.consent ?? true,
+      defender,
+      breakGlassUserIds: [GLASS],
+      store,
+      source,
+      m365,
+      now: () => now,
+    });
+  return { store, m365, defender, source, run, setNow: (t: number) => (now = t) };
+}
+
+const both = [{ kp: c1, role: 'controller' as const }, { kp: c2, role: 'controller' as const }];
+
+test('level 2 for a user: both groups, signed out; opening to 1 leaves level 2 only; 0 opens all', async () => {
+  const { store, m365, source, run } = setupL2();
+  source.items.push(command({ level: 2 }, [{ kp: c1, role: 'controller' }]));
+  let r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  assert.deepEqual(r.plan?.partial, []);
+  assert.deepEqual(m365.calls, [`add ${ALICE}`, `add2 ${ALICE}`, `revoke ${ALICE}`]);
+  assert.equal(stored(store).applied[ALICE].l2, true);
+  assert.equal(stored(store).applied[ALICE].level, 2);
+  await run();
+  assert.equal(m365.calls.length, 3, 'nothing more on the next cycle');
+  source.items.push(command({ action: 'release', level: 1 }, both));
+  r = await run();
+  assert.deepEqual(r.done.removed2, [ALICE]);
+  assert.ok(m365.members.has(ALICE) && !m365.members2.has(ALICE), 'still at level 1');
+  assert.equal(stored(store).applied[ALICE].l2, undefined);
+  source.items.push(command({ action: 'release', level: 0 }, both));
+  r = await run();
+  assert.deepEqual(r.done.removed, [ALICE]);
+  assert.deepEqual(stored(store).applied, {});
+});
+
+test('level 3 for a user gets the level-2 measures, not reported as partial', async () => {
+  const { m365, source, run } = setupL2();
+  source.items.push(command({ level: 3 }, [{ kp: c1, role: 'controller' }]));
+  const r = await run();
+  assert.deepEqual(r.plan?.partial, []);
+  assert.ok(m365.members2.has(ALICE));
+});
+
+test('a level-2 member the connector did not add is never removed', async () => {
+  const { m365, source, run } = setupL2();
+  m365.members2.add(BOB);
+  source.items.push(command({ level: 2 }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  source.items.push(command({ action: 'release', level: 0 }, both));
+  const r = await run();
+  assert.ok(m365.members2.has(BOB));
+  assert.ok(r.plan?.unmanaged.includes(BOB));
+});
+
+test('organisation-wide level 2: policies 1 and 2 on, consent off; opening restores both', async () => {
+  const { store, m365, source, run } = setupL2();
+  source.items.push(command({ tenant: true, level: 2 }, [{ kp: c1, role: 'controller' }]));
+  let r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  assert.deepEqual(r.done.enabled.sort(), [POLICY, P2].sort());
+  assert.equal(m365.policies.get(P3)?.state, 'disabled', 'not lockdown');
+  assert.deepEqual(m365.consent, []);
+  assert.deepEqual(stored(store).consent.previous, ['microsoft-user-default-low']);
+  source.items.push(command({ tenant: true, action: 'release', level: 0 }, both));
+  r = await run();
+  assert.deepEqual(r.done.restored.sort(), [POLICY, P2].sort());
+  assert.deepEqual(m365.consent, ['microsoft-user-default-low'], 'consent as it was');
+  assert.equal(stored(store).consent, undefined);
+});
+
+test('organisation-wide level 3 (lockdown): needs two controllers, switches every level on', async () => {
+  const { m365, source, run } = setupL2();
+  source.items.push(command({ tenant: true, level: 3 }, [{ kp: c1, role: 'controller' }]));
+  let r = await run();
+  assert.equal(r.decisions[0]?.code, 'not_authorized', 'one controller is not enough for lockdown');
+  source.items.push(command({ tenant: true, level: 3 }, both));
+  r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  assert.equal(m365.policies.get(P3)?.state, 'enabled');
+  assert.equal(r.tenant?.partial, false);
+});
+
+test('lockdown is never switched on if it does not exclude the break-glass account', async () => {
+  const { m365, source, run } = setupL2();
+  m365.policies.get(P3)!.excludeUsers = [];
+  source.items.push(command({ tenant: true, level: 3 }, both));
+  const r = await run();
+  assert.deepEqual(r.tenant?.blocked, [{ id: P3, missing: [GLASS] }]);
+  assert.equal(m365.policies.get(P3)?.state, 'disabled');
+});
+
+test('consent: a lost state never gives consent back', async () => {
+  const { store, m365, source, run } = setupL2();
+  source.items.push(command({ tenant: true, level: 2 }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  const s = stored(store);
+  delete s.consent;
+  store.text = JSON.stringify(s);
+  source.items.push(command({ tenant: true, action: 'release', level: 0 }, both));
+  await run();
+  assert.deepEqual(m365.consent, [], 'still off');
+});
+
+test('Defender: a user at level 2 has their devices isolated (recorded first), released on opening', async () => {
+  const { store, m365, defender, source, run } = setupL2('enforce', { defender: true });
+  m365.devices.set(ALICE, [DEV]);
+  defender!.machines.set(DEV, [MACHINE]);
+  source.items.push(command({ level: 2 }, [{ kp: c1, role: 'controller' }]));
+  let r = await run();
+  assert.deepEqual(r.done.isolated, [MACHINE]);
+  assert.equal(stored(store).isolated[MACHINE].user, ALICE);
+  await run();
+  assert.deepEqual(defender!.calls, [`isolate ${MACHINE}`], 'once');
+  source.items.push(command({ action: 'release', level: 1 }, both));
+  r = await run();
+  assert.deepEqual(r.done.released, [MACHINE]);
+  assert.deepEqual(stored(store).isolated, {});
+});
+
+test('Defender in report-only: nothing isolated', async () => {
+  const { m365, defender, source, run } = setupL2('report-only', { defender: true });
+  m365.devices.set(ALICE, [DEV]);
+  defender!.machines.set(DEV, [MACHINE]);
+  source.items.push(command({ level: 2 }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  assert.deepEqual(defender!.calls, []);
+  assert.deepEqual(m365.calls, []);
+});
+
+function setupFresh(o: { breakGlass?: string[]; create?: boolean } = {}) {
+  const store = new MemoryStateStore();
+  const m365 = new FakeM365();
+  m365.policies.clear();
+  const source = new Queue();
+  const run = () =>
+    runCycle({
+      config: config(),
+      mode: 'report-only',
+      setup: o.create === false ? 'off' : 'create',
+      consentAtLevel2: true,
+      breakGlassUserIds: o.breakGlass ?? [GLASS],
+      lockdownExcludeUserIds: [BOB],
+      store,
+      source,
+      m365,
+      now: () => T0,
+    });
+  return { store, m365, source, run };
+}
+
+test('setup: a new organisation gets both groups and five policies, every one excluding break-glass', async () => {
+  const { store, m365, run } = setupFresh();
+  let r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  assert.equal(r.created?.length, 7);
+  assert.deepEqual(m365.groups.map((g) => g.displayName), ['Kill-Switch Level 1', 'Kill-Switch Level 2']);
+  for (const p of m365.created) {
+    const users = (p.conditions as { users: { excludeUsers: string[] } }).users;
+    assert.ok(users.excludeUsers.includes(GLASS), `${String(p.displayName)} excludes break-glass`);
+  }
+  const byName = new Map(m365.created.map((p) => [String(p.displayName), p]));
+  assert.equal(byName.get('Kill-Switch Level 1 (users)')?.state, 'enabled', 'group policy on: the new group is empty');
+  assert.equal(byName.get('Kill-Switch Level 2 (users)')?.state, 'enabled');
+  for (const n of ['Kill-Switch Level 1 (organisation)', 'Kill-Switch Level 2 (organisation)', 'Kill-Switch Level 3 (organisation)']) {
+    assert.equal(byName.get(n)?.state, 'disabled', `${n} is off`);
+  }
+  const lockdown = byName.get('Kill-Switch Level 3 (organisation)') as { grantControls: { builtInControls: string[] }; conditions: { users: { excludeUsers: string[] } } };
+  assert.deepEqual(lockdown.grantControls.builtInControls, ['block']);
+  assert.ok(lockdown.conditions.users.excludeUsers.includes(BOB), 'the listed accounts keep working in a lockdown');
+  const layout = stored(store).layout;
+  assert.equal(layout.level1Group, GROUP);
+  assert.equal(layout.level2Group, GROUP2);
+  assert.equal(layout.tenantPolicies['3'].length, 1);
+  const n = m365.calls.length;
+  r = await run();
+  assert.equal(m365.calls.length, n, 'nothing created twice');
+  assert.equal(r.created, undefined);
+});
+
+test('setup: existing groups and policies are used, not created again', async () => {
+  const { m365, run } = setupFresh();
+  m365.groups.push({ id: GROUP, displayName: 'Kill-Switch Level 1' });
+  m365.policies.set(POLICY, { id: POLICY, displayName: 'Kill-Switch Level 1 (users)', state: 'enabledForReportingButNotEnforced', excludeUsers: [GLASS] });
+  const r = await run();
+  assert.ok(!m365.calls.includes('create group Kill-Switch Level 1'));
+  assert.ok(!m365.calls.some((c) => c.startsWith('create policy Kill-Switch Level 1 (users)')));
+  assert.ok(r.errors.some((e) => e.startsWith('note: policy "Kill-Switch Level 1 (users)" is enabledForReportingButNotEnforced')), 'tells that the group policy is not on');
+});
+
+test('setup: nothing is created without a break-glass account', async () => {
+  const { m365, run } = setupFresh({ breakGlass: [] });
+  const r = await run();
+  assert.equal(m365.created.length, 0);
+  assert.ok(r.errors.some((e) => e.includes('no break-glass account')));
+});
+
+test('setup: two groups with the Kill-Switch name: neither is used', async () => {
+  const { m365, run } = setupFresh();
+  m365.groups.push({ id: GROUP, displayName: 'Kill-Switch Level 1' }, { id: BOB, displayName: 'Kill-Switch Level 1' });
+  const r = await run();
+  assert.ok(r.errors.some((e) => e.includes('2 groups named "Kill-Switch Level 1"')));
+  assert.ok(r.errors.some((e) => e.startsWith('no Kill-Switch Level 1 group')));
+});
+
+test('setup off: only finds', async () => {
+  const { m365, run } = setupFresh({ create: false });
+  const r = await run();
+  assert.equal(m365.calls.length, 0);
+  assert.ok(r.errors.some((e) => e.startsWith('setup: no group')));
+});
+
+test('Settings: setup by default, groups optional, new switches strict', () => {
+  const base = { KS_TENANT: 't1', KS_ENFORCER: 'e1' };
+  const s = loadSettings(base, []);
+  assert.equal(s.setup, 'create');
+  assert.equal(s.level1GroupId, undefined);
+  assert.equal(s.consentAtLevel2, true);
+  assert.equal(s.defenderIsolate, false);
+  assert.throws(() => loadSettings({ ...base, KS_SETUP: 'off' }, []), /KS_LEVEL1_GROUP_ID/);
+  assert.throws(() => loadSettings({ ...base, KS_DEFENDER_ISOLATE: 'yes' }, []), /true or false/);
+  assert.throws(() => loadSettings({ ...base, KS_TENANT_LEVEL3_POLICY_IDS: POLICY }, []), /break-glass/);
+});
+
+test('State: the new records survive a round trip, and bad ones are refused', () => {
+  const st = {
+    v: 1, lastSeq: 3, levels: {}, applied: { [ALICE]: { level: 2, at: 'x', l2: true } }, policies: {},
+    consent: { previous: ['p'], at: 'x' }, isolated: { [MACHINE]: { user: ALICE, at: 'x' } },
+    layout: { level1Group: GROUP, level2Group: GROUP2, userPolicies: [POLICY], tenantPolicies: { 1: [POLICY], 2: [], 3: [] } },
+  };
+  assert.deepEqual(JSON.parse(JSON.stringify(parseState(JSON.stringify(st)))), JSON.parse(JSON.stringify(st)));
+  assert.throws(() => parseState(JSON.stringify({ ...st, layout: { ...st.layout, level1Group: 'nope' } })), /layout/);
+  assert.throws(() => parseState(JSON.stringify({ ...st, consent: { previous: [1], at: 'x' } })), /consent/);
 });

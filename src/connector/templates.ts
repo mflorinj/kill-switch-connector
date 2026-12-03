@@ -1,0 +1,93 @@
+/**
+ * The Kill-Switch groups and Conditional Access policies, as setup creates them (setup.ts). They are
+ * here, in the open, so an organisation can read exactly what will be created in its tenant, and
+ * change the policies afterwards in the Entra admin centre if it wants something stricter or milder.
+ *
+ * Every policy excludes the organisation's break-glass accounts. The policies that target a group
+ * are on from the start: the group is empty until Kill-Switch puts someone in it. The
+ * organisation-wide policies are created off; Kill-Switch switches them on at their level.
+ */
+export const GROUP_NAMES = { 1: 'Kill-Switch Level 1', 2: 'Kill-Switch Level 2' } as const;
+
+export const GROUP_DESCRIPTIONS = {
+  1: 'Kill-Switch: users at level 1 (Skærpet). Managed by the Kill-Switch connector; do not add members by hand.',
+  2: 'Kill-Switch: users at level 2 (Karantæne). Managed by the Kill-Switch connector; do not add members by hand.',
+} as const;
+
+export const POLICY_NAMES = {
+  user1: 'Kill-Switch Level 1 (users)',
+  user2: 'Kill-Switch Level 2 (users)',
+  tenant1: 'Kill-Switch Level 1 (organisation)',
+  tenant2: 'Kill-Switch Level 2 (organisation)',
+  tenant3: 'Kill-Switch Level 3 (organisation)',
+} as const;
+
+export type PolicyKey = keyof typeof POLICY_NAMES;
+
+type State = 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced';
+
+const allApps = { includeApplications: ['All'] };
+
+/**
+ * @param groups      the Kill-Switch groups' object ids
+ * @param breakGlass  break-glass accounts: excluded from every policy
+ * @param lockdownExclude  further accounts excluded from lockdown only (for example the people who
+ *                         must keep working during a lockdown)
+ */
+export function policyTemplate(
+  key: PolicyKey,
+  { groups, breakGlass, lockdownExclude = [], state }: { groups: { 1?: string; 2?: string }; breakGlass: string[]; lockdownExclude?: string[]; state: State },
+): Record<string, unknown> {
+  const users = (include: Record<string, string[]>, extraExclude: string[] = []) => ({
+    ...include,
+    excludeUsers: [...new Set([...breakGlass, ...extraExclude])],
+  });
+  const base = { displayName: POLICY_NAMES[key], state };
+  switch (key) {
+    case 'user1':
+      // Level 1 for a user: a new sign-in with MFA every time.
+      return {
+        ...base,
+        conditions: { clientAppTypes: ['all'], applications: allApps, users: users({ includeGroups: [need(groups[1])] }) },
+        grantControls: { operator: 'OR', builtInControls: ['mfa'] },
+        sessionControls: { signInFrequency: { isEnabled: true, frequencyInterval: 'everyTime', authenticationType: 'primaryAndSecondaryAuthentication' } },
+      };
+    case 'user2':
+      // Level 2 for a user: no sign-in at all.
+      return {
+        ...base,
+        conditions: { clientAppTypes: ['all'], applications: allApps, users: users({ includeGroups: [need(groups[2])] }) },
+        grantControls: { operator: 'OR', builtInControls: ['block'] },
+      };
+    case 'tenant1':
+      // Level 1 for everyone: MFA and a new sign-in every hour.
+      return {
+        ...base,
+        conditions: { clientAppTypes: ['all'], applications: allApps, users: users({ includeUsers: ['All'] }) },
+        grantControls: { operator: 'OR', builtInControls: ['mfa'] },
+        sessionControls: {
+          signInFrequency: { isEnabled: true, value: 1, type: 'hours', frequencyInterval: 'timeBased', authenticationType: 'primaryAndSecondaryAuthentication' },
+          persistentBrowser: { isEnabled: true, mode: 'never' },
+        },
+      };
+    case 'tenant2':
+      // Level 2 for everyone: only from the organisation's managed devices.
+      return {
+        ...base,
+        conditions: { clientAppTypes: ['all'], applications: allApps, users: users({ includeUsers: ['All'] }) },
+        grantControls: { operator: 'OR', builtInControls: ['compliantDevice', 'domainJoinedDevice'] },
+      };
+    case 'tenant3':
+      // Level 3 (lockdown): no sign-in, except the break-glass accounts and the listed accounts.
+      return {
+        ...base,
+        conditions: { clientAppTypes: ['all'], applications: allApps, users: users({ includeUsers: ['All'] }, lockdownExclude) },
+        grantControls: { operator: 'OR', builtInControls: ['block'] },
+      };
+  }
+}
+
+function need(id: string | undefined): string {
+  if (!id) throw new Error('template: group missing');
+  return id;
+}

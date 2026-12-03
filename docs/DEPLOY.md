@@ -24,9 +24,42 @@ All commands below run in **Azure Cloud Shell** (Bash).
 
 ## 1. Prepare Entra
 
-As in [PILOT.md](PILOT.md) §1 and §5: the `Kill-Switch Level 1` group, its Conditional Access policy,
-the organisation-wide level-1 policy (Report-only or Off), and the object ids of your break-glass
-accounts. Every policy must exclude the break-glass accounts.
+You need **at least one break-glass account** (better two): a cloud-only account with a long password
+and a FIDO2 key, kept offline. Every Kill-Switch policy excludes them, and the connector never
+switches on a policy that does not. Note their **object ids**.
+
+That is all. The connector creates the rest itself on its first run (`setup`, on by default), from
+the templates in [src/connector/templates.ts](../src/connector/templates.ts), which you can read
+before you install:
+
+| Created | What it does | State |
+|---|---|---|
+| Group `Kill-Switch Level 1` | Users at level 1 | empty |
+| Group `Kill-Switch Level 2` | Users at level 2 and 3 | empty |
+| Policy `Kill-Switch Level 1 (users)` | Members of the level-1 group: a new sign-in with MFA every time | **On** (the group is empty) |
+| Policy `Kill-Switch Level 2 (users)` | Members of the level-2 group: sign-in blocked | **On** (the group is empty) |
+| Policy `Kill-Switch Level 1 (organisation)` | Everyone: MFA, a new sign-in every hour, no persistent browser sessions | Off |
+| Policy `Kill-Switch Level 2 (organisation)` | Everyone: only from compliant or hybrid-joined devices | Off |
+| Policy `Kill-Switch Level 3 (organisation)` | Lockdown: every sign-in blocked | Off |
+
+Every policy excludes the break-glass accounts; lockdown also excludes the accounts in
+`lockdownExcludeUserIds`, if any. The connector switches the organisation-wide policies on at their
+level (level 2 also switches on level 1's, and so on) and back to Off when the level ends. It
+records what it changes before it changes it, and only ever undoes its own changes.
+
+- **Already have some of them?** Groups and policies with exactly these names are used, not
+  created again. A group policy created for a group that already existed starts in Report-only; switch
+  it On yourself. Ids in the settings (`level1GroupId`, `tenantLevel1PolicyIds`, …) always win.
+- **Change them** in the Entra admin centre as you like (for example a milder level 2 if you do not
+  manage devices with Intune: level 2 for the whole organisation then lets nobody but the break-glass
+  accounts in). Keep the names and the break-glass exclusions.
+- Organisation-wide **level 2 also switches off users' consent to apps** (`blockConsentAtLevel2`),
+  and gives it back as it was when the level ends.
+- Optional: user **level 2 also isolates the user's devices** in Microsoft Defender
+  (`defenderIsolate=true`; needs Defender for Endpoint or Defender for Business, and
+  `grant-graph-permissions.sh --defender`). Only the devices the connector isolated are released.
+- Requires Entra ID P1 (Conditional Access) for the users Kill-Switch should protect.
+- Setup runs in report-only mode too: it is the only change the connector makes in report-only.
 
 ## 2. Deploy
 
@@ -45,9 +78,7 @@ az group create -n rg-kill-switch -l westeurope
 curl -fsSLO https://github.com/mflorinj/kill-switch-connector/releases/download/$VERSION/azuredeploy.json
 az deployment group create -g rg-kill-switch -f azuredeploy.json \
   -p ksTenant=pilot ksEnforcer=pilot-m365 \
-     level1GroupId=<group object id> \
-     tenantLevel1PolicyIds=<policy object id> \
-     breakGlassUserIds=<break-glass object id> \
+     breakGlassUserIds=<break-glass object id>,<another> \
      controllerKeys=<publicKeySpki 1>,<publicKeySpki 2> \
      uploaderObjectId=$(az ad signed-in-user show --query id -o tsv) \
   --query properties.outputs
@@ -61,8 +92,19 @@ Note the outputs `principalId`, `functionAppName` and `storageAccountName`. `mod
 As a Privileged Role Administrator or Global Administrator:
 
 ```bash
-bash infra/grant-graph-permissions.sh <principalId>
+curl -fsSLO https://raw.githubusercontent.com/mflorinj/kill-switch-connector/$VERSION/infra/grant-graph-permissions.sh
+bash grant-graph-permissions.sh <principalId>            # add --defender for device isolation
 ```
+
+The first cycle after step 4 creates the groups and policies (step 1); the audit trail shows
+`setup created: …`.
+
+### Updating a connector from before setup
+
+Grant the permissions again (the script only adds what is missing: `Group.Create` and
+`Policy.ReadWrite.Authorization`), then install the new version. Your existing group and policy ids
+stay in use; the connector finds or creates the rest (the level-2 group and policies, and the
+organisation-wide policies you did not have).
 
 ## 4. Install the package
 

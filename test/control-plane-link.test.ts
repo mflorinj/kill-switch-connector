@@ -114,6 +114,13 @@ test('the cycle sends what is in force and reports its decisions', async () => {
     addGroupMember: async () => {},
     removeGroupMember: async () => {},
     revokeSessions: async () => {},
+    findGroups: async () => [],
+    findPolicies: async () => [],
+    createGroup: async () => { throw new Error('no'); },
+    createPolicy: async () => { throw new Error('no'); },
+    getUserConsent: async () => [],
+    setUserConsent: async () => {},
+    userDeviceIds: async () => [],
   };
   const store = new MemoryStateStore();
   const deps = {

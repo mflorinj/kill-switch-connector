@@ -16,8 +16,14 @@ const settings = loadSettings(process.env);
 const report = await runCycle({
   config: settings.config,
   mode: settings.mode,
+  // Local runs only find the groups and policies; creating them is the Function's (setup.ts).
+  setup: 'off',
   level1GroupId: settings.level1GroupId,
+  level2GroupId: settings.level2GroupId,
   tenantLevel1PolicyIds: settings.tenantLevel1PolicyIds,
+  tenantLevel2PolicyIds: settings.tenantLevel2PolicyIds,
+  tenantLevel3PolicyIds: settings.tenantLevel3PolicyIds,
+  consentAtLevel2: settings.consentAtLevel2,
   breakGlassUserIds: settings.breakGlassUserIds,
   store: new FileStateStore(values.state, `${values.state}.audit.jsonl`),
   source: values.commands ? new FileCommandSource(values.commands) : { fetch: async () => [] },

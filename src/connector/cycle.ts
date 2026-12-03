@@ -13,8 +13,11 @@
  */
 import { createHash } from 'node:crypto';
 import { decide, levelsInForce, parseEnvelope, parseSignedCommand, scopeKey, type EnforcerConfig, type ResultReport } from '../protocol/index.ts';
-import { GraphError, type M365, type PolicyInfo } from './graph.ts';
-import { enforceableLevel, planTenant, planUsers, type TenantPlan, type UserPlan } from './plan.ts';
+import { levelInForce } from '../protocol/index.ts';
+import type { Defender } from './defender.ts';
+import { GraphError, type M365 } from './graph.ts';
+import { enforceableLevel, planTenant, planUsers, type LevelledPolicy, type TenantPlan, type UserPlan } from './plan.ts';
+import { ensureLayout, layoutComplete, mergeLayout } from './setup.ts';
 import type { CommandSource } from './source.ts';
 import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } from './state.ts';
 
@@ -28,10 +31,21 @@ export const REPORT_ONLY_REPEAT_MS = 24 * 60 * 60_000;
 export interface CycleDeps {
   config: EnforcerConfig;
   mode: Mode;
-  /** The organisation's Kill-Switch level-1 group (Entra object id). */
-  level1GroupId: string;
-  /** Conditional Access policies switched on for organisation-wide level 1. */
+  /** The organisation's Kill-Switch groups (Entra object ids). Without them, setup finds or creates them. */
+  level1GroupId?: string;
+  level2GroupId?: string;
+  /** Conditional Access policies switched on for organisation-wide levels 1, 2 and 3. */
   tenantLevel1PolicyIds?: readonly string[];
+  tenantLevel2PolicyIds?: readonly string[];
+  tenantLevel3PolicyIds?: readonly string[];
+  /** Find (and with 'create', create) the Kill-Switch groups and policies (setup.ts). Default: neither. */
+  setup?: 'create' | 'off';
+  /** Organisation-wide level 2 also switches off users' consent to apps. */
+  consentAtLevel2?: boolean;
+  /** Isolate a user's devices at level 2 (Defender). Null or absent: not switched on. */
+  defender?: Defender | null;
+  /** Accounts excluded from the lockdown policy setup creates. */
+  lockdownExcludeUserIds?: readonly string[];
   /** Break-glass accounts (Entra object ids): never targeted, must be excluded from every policy. */
   breakGlassUserIds?: readonly string[];
   store: StateStore;
@@ -60,9 +74,26 @@ export interface CycleReport {
   decisions: { id?: string; seq?: number; decision: string; code?: string }[];
   plan?: Omit<UserPlan, 'desired'> & { desired: Record<string, number> };
   tenant?: TenantPlan;
-  done: { added: string[]; revoked: string[]; removed: string[]; enabled: string[]; restored: string[] };
+  done: Done;
+  /** What setup created this cycle. */
+  created?: string[];
   errors: string[];
 }
+
+export interface Done {
+  added: string[];
+  added2: string[];
+  revoked: string[];
+  removed: string[];
+  removed2: string[];
+  enabled: string[];
+  restored: string[];
+  isolated: string[];
+  released: string[];
+  consent?: 'off' | 'restored';
+}
+
+const emptyDone = (): Done => ({ added: [], added2: [], revoked: [], removed: [], removed2: [], enabled: [], restored: [], isolated: [], released: [] });
 
 function seqOf(cmd: unknown): number {
   const s = parseSignedCommand(cmd);
@@ -79,7 +110,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
   const now = d.now ?? Date.now;
   const log = d.log ?? (() => {});
   const iso = () => new Date(now()).toISOString();
-  const report: CycleReport = { ok: true, mode: d.mode, decisions: [], done: { added: [], revoked: [], removed: [], enabled: [], restored: [] }, errors: [] };
+  const report: CycleReport = { ok: true, mode: d.mode, decisions: [], done: emptyDone(), errors: [] };
   const audit = async (e: Omit<AuditEntry, 'at'>) => {
     try {
       await d.store.appendAudit({ at: iso(), ...e });
@@ -170,42 +201,137 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     }
   }
 
-  // 4. Enforce. Read first; a part that cannot be read is skipped (and reported), never guessed.
+  // Setup: the groups and policies to enforce with. Settings win; the rest is found by name and,
+  // with 'create', created once from the templates. Stored in the state, so it is found only once.
   const breakGlass = new Set((d.breakGlassUserIds ?? []).map((x) => x.toLowerCase()));
+  let layout = mergeLayout(state.layout, {
+    level1Group: d.level1GroupId,
+    level2Group: d.level2GroupId,
+    tenantPolicies: { 1: [...(d.tenantLevel1PolicyIds ?? [])], 2: [...(d.tenantLevel2PolicyIds ?? [])], 3: [...(d.tenantLevel3PolicyIds ?? [])] },
+  });
+  if (d.setup && !layoutComplete(layout)) {
+    try {
+      const r = await ensureLayout(d.m365, layout, { create: d.setup === 'create', breakGlass: [...breakGlass], lockdownExclude: [...(d.lockdownExcludeUserIds ?? [])] });
+      layout = r.layout;
+      for (const p of r.problems) report.errors.push(p);
+      if (r.created.length) {
+        report.created = r.created;
+        log(`setup created: ${r.created.join('; ')}`);
+        await audit({ kind: 'enforce', detail: `setup created: ${r.created.join('; ')}` });
+      }
+      const stored = mergeLayout(state.layout, {});
+      if (JSON.stringify(stored) !== JSON.stringify(r.layout)) {
+        etag = await d.store.save({ ...state, layout: r.layout }, etag);
+        state = { ...state, layout: r.layout };
+      }
+    } catch (e) {
+      report.errors.push(`setup: ${errText(e)}`);
+    }
+  }
+
+  // 4. Enforce. Read first; a part that cannot be read is skipped (and reported), never guessed.
   let userPlan: UserPlan | null = null;
-  try {
-    const members = await d.m365.listGroupUserIds(d.level1GroupId);
-    userPlan = planUsers(state, members, now(), breakGlass);
-    report.plan = { ...userPlan, desired: Object.fromEntries(userPlan.desired) };
-    for (const k of userPlan.unsupported) report.errors.push(`not enforced yet: ${k}`);
-    for (const k of userPlan.badIds) report.errors.push(`not an Entra object id: ${k}`);
-    for (const u of userPlan.protected) report.errors.push(`break-glass account, not enforced: user:${u}`);
-  } catch (e) {
-    report.errors.push(`read group: ${errText(e)}`);
+  if (!layout.level1Group) {
+    report.errors.push('no Kill-Switch Level 1 group (setup has not found or created it)');
+  } else {
+    try {
+      const members = await d.m365.listGroupUserIds(layout.level1Group);
+      const members2 = layout.level2Group ? await d.m365.listGroupUserIds(layout.level2Group) : null;
+      userPlan = planUsers(state, members, now(), breakGlass, members2);
+      report.plan = { ...userPlan, desired: Object.fromEntries(userPlan.desired) };
+      for (const k of userPlan.unsupported) report.errors.push(`not enforced yet: ${k}`);
+      for (const k of userPlan.badIds) report.errors.push(`not an Entra object id: ${k}`);
+      for (const u of userPlan.protected) report.errors.push(`break-glass account, not enforced: user:${u}`);
+    } catch (e) {
+      report.errors.push(`read groups: ${errText(e)}`);
+    }
+  }
+  // The group policies must be on for group membership to do anything: say so if they are not.
+  for (const id of layout.userPolicies) {
+    try {
+      const p = await d.m365.getPolicy(id);
+      if (p.state !== 'enabled') report.errors.push(`note: policy "${p.displayName}" is ${p.state}; its group's members are not affected until it is on`);
+    } catch (e) {
+      report.errors.push(`read policy ${id}: ${errText(e)}`);
+    }
   }
   let tenantPlan: TenantPlan | null = null;
   try {
-    const policies: PolicyInfo[] = [];
-    for (const id of d.tenantLevel1PolicyIds ?? []) policies.push(await d.m365.getPolicy(id));
-    tenantPlan = planTenant(state, policies, breakGlass, now());
+    const policies: LevelledPolicy[] = [];
+    const seen = new Set<string>();
+    for (const level of [1, 2, 3] as const) {
+      for (const id of layout.tenantPolicies[level]) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        policies.push({ ...(await d.m365.getPolicy(id)), level });
+      }
+    }
+    tenantPlan = planTenant(state, policies, breakGlass, now(), Boolean(d.consentAtLevel2));
     report.tenant = tenantPlan;
-    if (tenantPlan.notConfigured) report.errors.push('tenant: level in force, but no level-1 policies or break-glass accounts configured');
+    if (tenantPlan.notConfigured) report.errors.push('tenant: level in force, but no organisation-wide policies or break-glass accounts configured');
     for (const b of tenantPlan.blocked) report.errors.push(`policy ${b.id}: break-glass not excluded (${b.missing.join(',') || 'none configured'}), not switched on`);
   } catch (e) {
     report.errors.push(`read policies: ${errText(e)}`);
   }
 
+  // Users' consent to apps (organisation-wide level 2). Without a record the connector never gives
+  // consent back: losing memory never opens anything.
+  let consent: { action: 'off'; previous: string[] } | { action: 'restore'; to: string[] } | { action: 'forget' } | null = null;
+  if (d.consentAtLevel2) {
+    const tenantLevel = levelInForce(state.levels.tenant, now());
+    try {
+      if (tenantLevel >= 2) {
+        const cur = await d.m365.getUserConsent();
+        if (cur.length) consent = { action: 'off', previous: state.consent?.previous ?? cur };
+      } else if (state.consent) {
+        const cur = await d.m365.getUserConsent();
+        consent = cur.length ? { action: 'forget' } : { action: 'restore', to: state.consent.previous };
+      }
+    } catch (e) {
+      report.errors.push(`read consent: ${errText(e)}`);
+    }
+  }
+
+  // Defender: the devices of users newly at level 2, and the devices to release.
+  const toIsolate: { machine: string; user: string }[] = [];
+  const toRelease: string[] = [];
+  if (userPlan) {
+    for (const [m, rec] of Object.entries(state.isolated ?? {})) {
+      if ((userPlan.desired.get(rec.user) ?? 0) < 2) toRelease.push(m);
+    }
+    if (d.defender && userPlan.isolate.length) {
+      for (const u of userPlan.isolate) {
+        try {
+          for (const dev of await d.m365.userDeviceIds(u)) {
+            for (const m of await d.defender.machinesForDevice(dev)) if (!state.isolated?.[m]) toIsolate.push({ machine: m, user: u });
+          }
+        } catch (e) {
+          report.errors.push(`find devices ${u}: ${errText(e)}`);
+        }
+      }
+    }
+    if (toRelease.length && !d.defender) report.errors.push(`isolated devices to release, but Defender isolation is off: ${toRelease.join(',')}`);
+  }
+
   const wouldChange =
-    (userPlan && (userPlan.add.length || userPlan.revoke.length || userPlan.remove.length)) ||
-    (tenantPlan && (tenantPlan.enable.length || tenantPlan.restore.length));
+    (userPlan && (userPlan.add.length || userPlan.add2.length || userPlan.revoke.length || userPlan.remove.length || userPlan.remove2.length)) ||
+    (tenantPlan && (tenantPlan.enable.length || tenantPlan.restore.length)) ||
+    (consent && consent.action !== 'forget') ||
+    toIsolate.length ||
+    (toRelease.length && d.defender);
   if (d.mode === 'report-only') {
     if (wouldChange) {
       const detail = [
         `add=${userPlan?.add.join(',') ?? ''}`,
+        `add2=${userPlan?.add2.join(',') ?? ''}`,
         `revoke=${userPlan?.revoke.join(',') ?? ''}`,
         `remove=${userPlan?.remove.join(',') ?? ''}`,
+        `remove2=${userPlan?.remove2.join(',') ?? ''}`,
         `enable=${tenantPlan?.enable.map((p) => p.id).join(',') ?? ''}`,
         `restore=${tenantPlan?.restore.map((p) => p.id).join(',') ?? ''}`,
+        `consent=${consent && consent.action !== 'forget' ? consent.action : ''}`,
+        `isolate=${toIsolate.map((x) => x.machine).join(',')}`,
+        `release=${d.defender ? toRelease.join(',') : ''}`,
       ].join(' ');
       const memo = d.reportOnlyMemo;
       const t = now();
@@ -223,24 +349,49 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     return finish(report);
   }
 
-  // Remember what the connector is about to switch on or add BEFORE doing it, so a crash in between
-  // can never leave something the connector would not recognise as its own (and so never undo).
+  // Remember what the connector is about to switch on, add or isolate BEFORE doing it, so a crash in
+  // between can never leave something the connector would not recognise as its own (and so never undo).
   const applied = { ...state.applied };
   const policies = { ...state.policies };
-  const newUsers = (userPlan?.add ?? []).filter((u) => !applied[u]);
-  for (const u of newUsers) applied[u] = { level: 0, at: iso() };
-  for (const p of tenantPlan?.enable ?? []) policies[p.id] = { previous: p.previous, at: iso() };
-  if (newUsers.length || tenantPlan?.enable.length) {
+  const isolated = { ...(state.isolated ?? {}) };
+  let consentRecord = state.consent;
+  let recordChanged = false;
+  for (const u of userPlan?.add ?? []) {
+    if (!applied[u]) {
+      applied[u] = { level: 0, at: iso() };
+      recordChanged = true;
+    }
+  }
+  for (const u of userPlan?.add2 ?? []) {
+    if (!applied[u]?.l2) {
+      applied[u] = { ...(applied[u] ?? { level: 0, at: iso() }), l2: true };
+      recordChanged = true;
+    }
+  }
+  for (const p of tenantPlan?.enable ?? []) {
+    policies[p.id] = { previous: p.previous, at: iso() };
+    recordChanged = true;
+  }
+  if (consent?.action === 'off' && !consentRecord) {
+    consentRecord = { previous: consent.previous, at: iso() };
+    recordChanged = true;
+  }
+  for (const x of toIsolate) {
+    isolated[x.machine] = { user: x.user, at: iso() };
+    recordChanged = true;
+  }
+  if (recordChanged) {
     try {
-      etag = await d.store.save({ ...state, applied, policies }, etag);
-      state = { ...state, applied: { ...applied }, policies: { ...policies } };
+      const next = { ...state, applied, policies, isolated, ...(consentRecord ? { consent: consentRecord } : {}) };
+      etag = await d.store.save(next, etag);
+      state = { ...next, applied: { ...applied }, policies: { ...policies }, isolated: { ...isolated } };
     } catch (e) {
       report.errors.push(`save: ${errText(e)}`);
       return finish(report, true);
     }
   }
 
-  // Tighten first: switch on, add and revoke before anything is undone.
+  // Tighten first: switch on, add, revoke and isolate before anything is undone.
   for (const p of tenantPlan?.enable ?? []) {
     try {
       await d.m365.setPolicyState(p.id, 'enabled');
@@ -249,28 +400,67 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       report.errors.push(`enable ${p.id}: ${errText(e)}`);
     }
   }
+  if (consent?.action === 'off') {
+    try {
+      await d.m365.setUserConsent([]);
+      report.done.consent = 'off';
+    } catch (e) {
+      report.errors.push(`consent off: ${errText(e)}`);
+    }
+  }
   for (const u of userPlan?.add ?? []) {
     try {
-      await d.m365.addGroupMember(d.level1GroupId, u);
+      await d.m365.addGroupMember(layout.level1Group as string, u);
       report.done.added.push(u);
     } catch (e) {
       report.errors.push(`add ${u}: ${errText(e)}`);
     }
   }
+  for (const u of userPlan?.add2 ?? []) {
+    try {
+      await d.m365.addGroupMember(layout.level2Group as string, u);
+      report.done.added2.push(u);
+    } catch (e) {
+      report.errors.push(`add2 ${u}: ${errText(e)}`);
+    }
+  }
+  const hasLevel2 = Boolean(layout.level2Group);
   for (const u of userPlan?.revoke ?? []) {
     try {
       await d.m365.revokeSessions(u);
       report.done.revoked.push(u);
-      applied[u] = { level: enforceableLevel(userPlan?.desired.get(u) ?? 0), at: iso() };
+      applied[u] = { ...applied[u], level: enforceableLevel(userPlan?.desired.get(u) ?? 0, hasLevel2), at: iso() };
     } catch (e) {
       report.errors.push(`revoke ${u}: ${errText(e)}`);
     }
   }
+  for (const x of toIsolate) {
+    try {
+      await d.defender?.isolate(x.machine, 'Kill-Switch: user at level 2');
+      report.done.isolated.push(x.machine);
+    } catch (e) {
+      report.errors.push(`isolate ${x.machine}: ${errText(e)}`);
+    }
+  }
+
+  // Then undo what is no longer in force.
+  for (const u of userPlan?.remove2 ?? []) {
+    try {
+      await d.m365.removeGroupMember(layout.level2Group as string, u);
+      report.done.removed2.push(u);
+      if (applied[u]) {
+        const { l2: _l2, ...rest } = applied[u];
+        applied[u] = { ...rest, level: Math.min(rest.level, 1) as 0 | 1 };
+      }
+    } catch (e) {
+      report.errors.push(`remove2 ${u}: ${errText(e)}`);
+    }
+  }
   for (const u of userPlan?.remove ?? []) {
     try {
-      await d.m365.removeGroupMember(d.level1GroupId, u);
+      await d.m365.removeGroupMember(layout.level1Group as string, u);
       report.done.removed.push(u);
-      delete applied[u];
+      if (!applied[u]?.l2) delete applied[u];
     } catch (e) {
       report.errors.push(`remove ${u}: ${errText(e)}`);
     }
@@ -284,19 +474,42 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       report.errors.push(`restore ${p.id}: ${errText(e)}`);
     }
   }
+  if (consent?.action === 'restore') {
+    try {
+      await d.m365.setUserConsent(consent.to);
+      report.done.consent = 'restored';
+      consentRecord = undefined;
+    } catch (e) {
+      report.errors.push(`consent restore: ${errText(e)}`);
+    }
+  } else if (consent?.action === 'forget') {
+    consentRecord = undefined; // someone gave consent back already
+  }
+  if (d.defender) {
+    for (const m of toRelease) {
+      try {
+        await d.defender.release(m, 'Kill-Switch: level opened');
+        report.done.released.push(m);
+        delete isolated[m];
+      } catch (e) {
+        report.errors.push(`release ${m}: ${errText(e)}`);
+      }
+    }
+  }
   for (const u of userPlan?.forget ?? []) delete applied[u];
   for (const id of tenantPlan?.forget ?? []) delete policies[id];
 
-  const { added, revoked, removed, enabled, restored } = report.done;
-  if (added.length || revoked.length || removed.length || enabled.length || restored.length) {
-    await audit({
-      kind: 'enforce',
-      detail: `added=${added.join(',')} revoked=${revoked.join(',')} removed=${removed.join(',')} enabled=${enabled.join(',')} restored=${restored.join(',')}`,
-    });
+  const done = report.done;
+  const changed = Object.entries(done).filter(([, v]) => (Array.isArray(v) ? v.length : Boolean(v)));
+  if (changed.length) {
+    await audit({ kind: 'enforce', detail: changed.map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : v}`).join(' ') });
   }
-  if (JSON.stringify(applied) !== JSON.stringify(state.applied) || JSON.stringify(policies) !== JSON.stringify(state.policies)) {
+  const before = JSON.stringify([state.applied, state.policies, state.isolated ?? {}, state.consent ?? null]);
+  const after = JSON.stringify([applied, policies, isolated, consentRecord ?? null]);
+  if (before !== after) {
     try {
-      await d.store.save({ ...state, applied, policies }, etag);
+      const { consent: _c, ...rest } = state;
+      await d.store.save({ ...rest, applied, policies, isolated, ...(consentRecord ? { consent: consentRecord } : {}) }, etag);
     } catch (e) {
       // Microsoft 365 already changed. The next cycle repairs the records: everything switched on
       // or added is already recorded as ours, so at worst sessions are revoked once more.
@@ -308,6 +521,6 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
 
 /** Not-yet-enforced scopes are reported but do not make the cycle fail. */
 function finish(report: CycleReport, failed = false): CycleReport {
-  report.ok = !failed && !report.errors.some((e) => !e.startsWith('not enforced yet'));
+  report.ok = !failed && !report.errors.some((e) => !e.startsWith('not enforced yet') && !e.startsWith('note:'));
   return report;
 }

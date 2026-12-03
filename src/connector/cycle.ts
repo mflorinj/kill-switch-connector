@@ -17,7 +17,7 @@ import { levelInForce } from '../protocol/index.ts';
 import type { Defender } from './defender.ts';
 import { GraphError, type M365 } from './graph.ts';
 import { enforceableLevel, planTenant, planUsers, type LevelledPolicy, type TenantPlan, type UserPlan } from './plan.ts';
-import { ensureLayout, layoutComplete, mergeLayout } from './setup.ts';
+import { ensureLayout, layoutComplete, mergeLayout, recentlyCreated } from './setup.ts';
 import type { CommandSource } from './source.ts';
 import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } from './state.ts';
 
@@ -99,6 +99,10 @@ function seqOf(cmd: unknown): number {
   const s = parseSignedCommand(cmd);
   const e = s && (s.envelope as { seq?: unknown });
   return e && Number.isSafeInteger(e.seq) ? (e.seq as number) : Number.MAX_SAFE_INTEGER;
+}
+
+function isNotYetVisible(e: unknown, layout: Parameters<typeof recentlyCreated>[0], id: string, nowMs: number): boolean {
+  return e instanceof GraphError && e.status === 404 && recentlyCreated(layout, id, nowMs);
 }
 
 function errText(e: unknown): string {
@@ -213,7 +217,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
   });
   if (d.setup && !layoutComplete(layout)) {
     try {
-      const r = await ensureLayout(d.m365, layout, { create: d.setup === 'create', breakGlass: [...breakGlass], lockdownExclude: [...(d.lockdownExcludeUserIds ?? [])] });
+      const r = await ensureLayout(d.m365, layout, { create: d.setup === 'create', breakGlass: [...breakGlass], lockdownExclude: [...(d.lockdownExcludeUserIds ?? [])], now });
       layout = r.layout;
       for (const p of r.problems) report.errors.push(p);
       if (r.created.length) {
@@ -254,7 +258,8 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       const p = await d.m365.getPolicy(id);
       if (p.state !== 'enabled') report.errors.push(`note: policy "${p.displayName}" is ${p.state}; its group's members are not affected until it is on`);
     } catch (e) {
-      report.errors.push(`read policy ${id}: ${errText(e)}`);
+      if (isNotYetVisible(e, layout, id, now())) report.errors.push(`note: policy ${id} was just created and is not visible yet`);
+      else report.errors.push(`read policy ${id}: ${errText(e)}`);
     }
   }
   let tenantPlan: TenantPlan | null = null;
@@ -265,7 +270,14 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       for (const id of layout.tenantPolicies[level]) {
         if (seen.has(id)) continue;
         seen.add(id);
-        policies.push({ ...(await d.m365.getPolicy(id)), level });
+        try {
+          policies.push({ ...(await d.m365.getPolicy(id)), level });
+        } catch (e) {
+          // A policy setup has just created: Microsoft shows it within minutes. Until then it is
+          // simply left out (it is off, so nothing is lost); anything else stops the tenant part.
+          if (!isNotYetVisible(e, layout, id, now())) throw e;
+          report.errors.push(`note: policy ${id} was just created and is not visible yet`);
+        }
       }
     }
     tenantPlan = planTenant(state, policies, breakGlass, now(), Boolean(d.consentAtLevel2));

@@ -749,7 +749,11 @@ test('setup: a new organisation gets both groups and five policies, every one ex
   const { store, m365, run } = setupFresh();
   let r = await run();
   assert.equal(r.ok, true, r.errors.join('; '));
-  assert.equal(r.created?.length, 7);
+  assert.equal(r.created?.length, 5, 'groups and organisation-wide policies first');
+  assert.ok(!m365.created.some((p) => String(p.displayName).endsWith('(users)')), 'group policies wait a cycle for the new groups');
+  r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  assert.equal(r.created?.length, 2, 'then the two group policies');
   assert.deepEqual(m365.groups.map((g) => g.displayName), ['Kill-Switch Level 1', 'Kill-Switch Level 2']);
   for (const p of m365.created) {
     const users = (p.conditions as { users: { excludeUsers: string[] } }).users;
@@ -837,4 +841,28 @@ test('a refused Graph call is reported with the call that was refused', async ()
   m365.createGroup = async () => { throw new GraphError(403, 'Authorization_RequestDenied', 'create group: HTTP 403 Authorization_RequestDenied'); };
   const r = await run();
   assert.ok(r.errors.includes('setup: create group: HTTP 403 Authorization_RequestDenied'), r.errors.join('; '));
+});
+
+test('setup: a policy just created and not visible yet is a note, not an error', async () => {
+  const { m365, run } = setupFresh();
+  await run();
+  await run();
+  const real = m365.getPolicy.bind(m365);
+  m365.getPolicy = async (id: string) => {
+    if (id.startsWith('cc000000')) throw new GraphError(404, 'ResourceNotFound', 'read policy: HTTP 404 ResourceNotFound');
+    return real(id);
+  };
+  const r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  assert.ok(r.errors.some((e) => e.includes('was just created and is not visible yet')));
+});
+
+test('setup: a group that existed before gets its policy in report-only', async () => {
+  const { m365, run } = setupFresh();
+  m365.groups.push({ id: GROUP, displayName: 'Kill-Switch Level 1' });
+  await run();
+  await run();
+  const byName = new Map(m365.created.map((p) => [String(p.displayName), p]));
+  assert.equal(byName.get('Kill-Switch Level 1 (users)')?.state, 'enabledForReportingButNotEnforced');
+  assert.equal(byName.get('Kill-Switch Level 2 (users)')?.state, 'enabled', 'the group setup created: on');
 });

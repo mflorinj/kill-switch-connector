@@ -99,7 +99,8 @@ curl -fsSLO https://raw.githubusercontent.com/mflorinj/kill-switch-connector/$VE
 bash grant-graph-permissions.sh <principalId>            # add --defender for device isolation
 ```
 
-The first cycle after step 4 creates the groups and policies (step 1); the audit trail shows
+The first two cycles after step 4 create the groups and policies (step 1; a group's policy comes a cycle
+after the group, once Microsoft shows the new group everywhere); the audit trail shows
 `setup created: …`.
 
 ### Updating a connector from before setup

@@ -17,7 +17,7 @@ import { levelInForce } from '../protocol/index.ts';
 import type { Defender } from './defender.ts';
 import { GraphError, type M365 } from './graph.ts';
 import { enforceableLevel, planTenant, planUsers, type LevelledPolicy, type TenantPlan, type UserPlan } from './plan.ts';
-import { ensureLayout, layoutComplete, mergeLayout, recentlyCreated } from './setup.ts';
+import { ensureLayout, layoutComplete, mergeLayout, recentlyCreated, SECURITY_DEFAULTS_HINT } from './setup.ts';
 import type { CommandSource } from './source.ts';
 import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } from './state.ts';
 
@@ -411,7 +411,8 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       await d.m365.setPolicyState(p.id, 'enabled');
       report.done.enabled.push(p.id);
     } catch (e) {
-      report.errors.push(`enable ${p.id}: ${errText(e)}`);
+      const hint = e instanceof GraphError && e.status === 400 ? ` (security defaults still on? ${SECURITY_DEFAULTS_HINT})` : '';
+      report.errors.push(`enable ${p.id}: ${errText(e)}${hint}`);
     }
   }
   if (consent?.action === 'off') {

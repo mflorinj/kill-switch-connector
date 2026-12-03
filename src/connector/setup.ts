@@ -12,7 +12,7 @@
  * - Microsoft takes a moment to show a new group to Conditional Access: a group's policy is created
  *   in the cycle after the group.
  */
-import type { M365 } from './graph.ts';
+import { GraphError, type M365 } from './graph.ts';
 import type { Layout } from './state.ts';
 import { GROUP_DESCRIPTIONS, GROUP_NAMES, POLICY_NAMES, policyTemplate, type PolicyKey } from './templates.ts';
 
@@ -27,6 +27,9 @@ export interface SetupResult {
   created: string[];
   problems: string[];
 }
+
+export const SECURITY_DEFAULTS_HINT =
+  'Kill-Switch needs Conditional Access: replace security defaults with your own policies (at least MFA for everyone and legacy sign-in blocked), then switch the Kill-Switch group policies On.';
 
 export const emptyLayout = (): Layout => ({ userPolicies: [], tenantPolicies: { 1: [], 2: [], 3: [] } });
 
@@ -121,10 +124,20 @@ export async function ensureLayout(
     if (w.group && !groupId) continue; // reported above
     if (w.group && newGroup[w.group]) continue; // next cycle, once Conditional Access can see the group
     const ours = Boolean(groupId && layout.created?.[groupId]);
-    const state = w.group ? (ours ? 'enabled' : 'enabledForReportingButNotEnforced') : 'disabled';
-    const id = await m365.createPolicy(
-      policyTemplate(w.key, { groups: { 1: layout.level1Group, 2: layout.level2Group }, breakGlass, lockdownExclude, state }),
-    );
+    let state: 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced' = w.group ? (ours ? 'enabled' : 'enabledForReportingButNotEnforced') : 'disabled';
+    const body = () => policyTemplate(w.key, { groups: { 1: layout.level1Group, 2: layout.level2Group }, breakGlass, lockdownExclude, state });
+    let id: string;
+    try {
+      id = await m365.createPolicy(body());
+    } catch (e) {
+      // Microsoft refuses a policy that is On while the tenant uses security defaults. Create it in
+      // report-only instead, and say why: the organisation must replace security defaults with
+      // Conditional Access before Kill-Switch can enforce anything.
+      if (!(state === 'enabled' && e instanceof GraphError && e.status === 400)) throw e;
+      state = 'enabledForReportingButNotEnforced';
+      id = await m365.createPolicy(body());
+      problems.push(`note: "${POLICY_NAMES[w.key]}" could not be created On (security defaults still on?); created in report-only. ${SECURITY_DEFAULTS_HINT}`);
+    }
     w.put(id);
     (layout.created as Record<string, string>)[id] = at();
     created.push(`policy ${POLICY_NAMES[w.key]} ${id} (${state})`);

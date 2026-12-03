@@ -102,7 +102,9 @@ function seqOf(cmd: unknown): number {
 }
 
 function errText(e: unknown): string {
-  if (e instanceof GraphError) return `${e.code} (${e.status})`;
+  // The message names the call ("create group: HTTP 403 Authorization_RequestDenied"), so a refused
+  // permission shows which one. It never holds a token or a response body.
+  if (e instanceof GraphError) return e.message;
   return e instanceof Error ? e.message : String(e);
 }
 

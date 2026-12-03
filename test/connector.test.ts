@@ -5,6 +5,7 @@ import {
   BlobCommandSource,
   ConflictError,
   GraphClient,
+  GraphError,
   ControlPlaneSource,
   loadSettings,
   MemoryStateStore,
@@ -829,4 +830,11 @@ test('State: the new records survive a round trip, and bad ones are refused', ()
   assert.deepEqual(JSON.parse(JSON.stringify(parseState(JSON.stringify(st)))), JSON.parse(JSON.stringify(st)));
   assert.throws(() => parseState(JSON.stringify({ ...st, layout: { ...st.layout, level1Group: 'nope' } })), /layout/);
   assert.throws(() => parseState(JSON.stringify({ ...st, consent: { previous: [1], at: 'x' } })), /consent/);
+});
+
+test('a refused Graph call is reported with the call that was refused', async () => {
+  const { m365, run } = setupFresh();
+  m365.createGroup = async () => { throw new GraphError(403, 'Authorization_RequestDenied', 'create group: HTTP 403 Authorization_RequestDenied'); };
+  const r = await run();
+  assert.ok(r.errors.includes('setup: create group: HTTP 403 Authorization_RequestDenied'), r.errors.join('; '));
 });

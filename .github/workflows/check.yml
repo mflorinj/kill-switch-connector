@@ -23,6 +23,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Source relay tests
+        working-directory: source-relay
+        run: npm ci && npm test
 
   infra:
     runs-on: ubuntu-latest
@@ -33,7 +36,9 @@ jobs:
           az bicep install
           az bicep build --file infra/main.bicep --outfile azuredeploy.json
           az bicep lint --file infra/main.bicep
+          az bicep build --file source-relay/infra/main.bicep --outfile relay-azuredeploy.json
+          az bicep lint --file source-relay/infra/main.bicep
       - name: Check the grant script
-        run: bash -n infra/grant-graph-permissions.sh && bash -n scripts/install.sh
+        run: bash -n infra/grant-graph-permissions.sh && bash -n scripts/install.sh && bash -n source-relay/scripts/setup.sh
       - name: Package
         run: bash scripts/package.sh connector.zip

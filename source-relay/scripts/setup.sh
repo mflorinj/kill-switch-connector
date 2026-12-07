@@ -151,8 +151,12 @@ mkdir -p "$TMP/stage"
 cp -r "$HERE/src" "$HERE/host.json" "$HERE/package.json" "$HERE/package-lock.json" "$TMP/stage/"
 (cd "$TMP/stage" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null && rm package-lock.json && zip -qr "$TMP/relay.zip" .) \
   || { echo "error: could not build the package."; exit 1; }
-az functionapp deployment source config-zip -g "$RG" -n "$APP" --src "$TMP/relay.zip" -o none \
-  || { echo "error: the code was not deployed."; exit 1; }
+# Azure often answers 503 right after a new Function App is made: wait and try again.
+for i in 1 2 3; do
+  az functionapp deployment source config-zip -g "$RG" -n "$APP" --src "$TMP/relay.zip" -o none && break
+  [ "$i" = 3 ] && { echo "error: the code was not deployed (three tries). Run the script again in a few minutes; what is made is reused."; exit 1; }
+  echo "     Azure did not take the code yet. Trying again in 60 seconds …"; sleep 60
+done
 SETTINGS=()
 [ "$KID" != "$NEW_KID" ] && SETTINGS+=("KS_SOURCE_KEY_ID=$NEW_KID")
 

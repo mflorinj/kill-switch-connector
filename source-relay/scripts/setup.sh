@@ -52,7 +52,7 @@ GAVE=()
 ME=""
 VAULT_ID=""
 cleanup() {
-  for role in "${GAVE[@]}"; do
+  for role in ${GAVE[@]+"${GAVE[@]}"}; do
     az role assignment delete --assignee "$ME" --role "$role" --scope "$VAULT_ID" -o none 2>/dev/null \
       && echo "Your temporary role $role on the vault has been removed." \
       || echo "WARNING: could not remove your role $role on the vault. Remove it in the portal (Key Vault → Access control)."
@@ -171,8 +171,13 @@ else
   echo "4/5  Already paired ($ENFORCER)."
 fi
 if [ ${#SETTINGS[@]} -gt 0 ]; then
-  az functionapp config appsettings set -g "$RG" -n "$APP" -o none --settings "${SETTINGS[@]}" \
+  az functionapp config appsettings set -g "$RG" -n "$APP" -o none --settings ${SETTINGS[@]+"${SETTINGS[@]}"} \
     || { echo "error: could not set the relay's settings."; exit 1; }
+fi
+# A Key Vault reference keeps the old value until the app restarts: after a new secret, restart
+# (changing settings above restarts it too).
+if [ -n "$ROTATE" ] && [ ${#SETTINGS[@]} -eq 0 ]; then
+  az functionapp restart -g "$RG" -n "$APP" -o none || echo "WARNING: could not restart $APP; the new secret takes effect at the next restart."
 fi
 
 # 5. Fingerprint and test signal.

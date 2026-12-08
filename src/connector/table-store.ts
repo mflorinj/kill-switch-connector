@@ -120,3 +120,68 @@ export class TableStateStore implements StateStore {
     if (!res.ok && res.status !== 409) throw new Error(`create table ${name}: HTTP ${res.status}`);
   }
 }
+
+/**
+ * The connector's own pairing (self-pair.ts): one entity in `{prefix}state`, PartitionKey
+ * "pairing", RowKey "current". Inserted once; a second insert is refused (409), so two instances
+ * can never keep different ids.
+ */
+export class TablePairingStore {
+  private readonly base: string;
+  private readonly tokens: TokenProvider;
+  private readonly table: string;
+  private readonly fetchFn: Fetch;
+  constructor(endpoint: string, tokens: TokenProvider, prefix = 'killswitch', fetchFn: Fetch = (u, i) => fetch(u, i)) {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:' || !url.hostname.endsWith('.table.core.windows.net')) {
+      throw new Error('state endpoint must be https://<account>.table.core.windows.net');
+    }
+    if (!/^[A-Za-z][A-Za-z0-9]{0,40}$/.test(prefix)) throw new Error('bad table prefix');
+    this.base = url.origin;
+    this.tokens = tokens;
+    this.table = `${prefix}state`;
+    this.fetchFn = fetchFn;
+  }
+
+  private async headers(extra: Record<string, string> = {}): Promise<Record<string, string>> {
+    return {
+      Authorization: `Bearer ${await this.tokens.token(STORAGE_RESOURCE)}`,
+      'x-ms-version': VERSION,
+      'x-ms-date': new Date().toUTCString(),
+      Accept: 'application/json;odata=nometadata',
+      ...extra,
+    };
+  }
+
+  async load(): Promise<{ tenant: string; enforcer: string; fingerprint: string; at: string } | null> {
+    const res = await this.fetchFn(`${this.base}/${this.table}(PartitionKey='pairing',RowKey='current')`, { method: 'GET', headers: await this.headers() });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`pairing: HTTP ${res.status}`);
+    const b = (await res.json()) as Record<string, unknown>;
+    const s = (k: string) => (typeof b[k] === 'string' ? (b[k] as string) : '');
+    if (!KEY.test(s('tenant')) || !KEY.test(s('enforcer'))) throw new Error('pairing: bad stored ids');
+    return { tenant: s('tenant'), enforcer: s('enforcer'), fingerprint: s('fingerprint'), at: s('at') };
+  }
+
+  async save(p: { tenant: string; enforcer: string; fingerprint: string; at: string }): Promise<boolean> {
+    const post = async () =>
+      this.fetchFn(`${this.base}/${this.table}`, {
+        method: 'POST',
+        headers: await this.headers({ 'Content-Type': 'application/json', Prefer: 'return-no-content' }),
+        body: JSON.stringify({ PartitionKey: 'pairing', RowKey: 'current', ...p }),
+      });
+    let res = await post();
+    if (res.status === 404) {
+      const t = await this.fetchFn(`${this.base}/Tables`, {
+        method: 'POST',
+        headers: await this.headers({ 'Content-Type': 'application/json', Prefer: 'return-no-content' }),
+        body: JSON.stringify({ TableName: this.table }),
+      });
+      if (!t.ok && t.status !== 409) throw new Error(`create table ${this.table}: HTTP ${t.status}`);
+      res = await post();
+    }
+    if (res.status === 409) return false;
+    if (!res.ok) throw new Error(`pairing save: HTTP ${res.status}`);
+    return true;
+  }
+}

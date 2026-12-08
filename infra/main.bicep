@@ -22,11 +22,14 @@ param location string = resourceGroup().location
 @maxLength(12)
 param namePrefix string = 'killswitch'
 
-@description('Organisation id at the Kill-Switch control plane (KS_TENANT).')
-param ksTenant string
+@description('One-time pairing code from the control plane (XXXX-XXXX-XXXX-XXXX). The connector pairs itself on its first run; then confirm its fingerprint at the control plane. Leave empty when you set ksTenant and ksEnforcer yourself.')
+param pairingCode string = ''
 
-@description('This connector\'s id at the control plane (KS_ENFORCER).')
-param ksEnforcer string
+@description('Organisation id at the Kill-Switch control plane (KS_TENANT). Empty with a pairing code.')
+param ksTenant string = ''
+
+@description('This connector\'s id at the control plane (KS_ENFORCER). Empty with a pairing code.')
+param ksEnforcer string = ''
 
 @description('Start in report-only (recommended for the first week) or enforce.')
 @allowed([
@@ -81,7 +84,7 @@ param breakGlassUserIds string
 @description('Controller public keys (base64url SPKI), comma-separated. Until the setup page enrolls them.')
 param controllerKeys string = ''
 
-@description('Control plane URL. Empty until the control plane exists; commands then come from the commands blob.')
+@description('Control plane URL, e.g. https://panel.kill-switch.com/api. Empty: commands come from the commands blob (pilot without the control plane).')
 param controlPlaneUrl string = ''
 
 @description('Node.js on Flex Consumption.')
@@ -221,6 +224,7 @@ var appSettings = [
   { name: 'APPLICATIONINSIGHTS_AUTHENTICATION_STRING', value: 'Authorization=AAD' }
   { name: 'KS_TENANT', value: ksTenant }
   { name: 'KS_ENFORCER', value: ksEnforcer }
+  { name: 'KS_PAIRING_CODE', value: pairingCode }
   { name: 'KS_MODE', value: mode }
   { name: 'KS_PLATFORM_MAX_LEVEL', value: string(platformMaxLevel) }
   { name: 'KS_REQUIRE_TWO_FOR_LOCKDOWN', value: requireTwoForLockdown ? 'true' : 'false' }

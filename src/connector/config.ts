@@ -3,7 +3,9 @@
  * The control plane's keys are not configuration: they are built into the release
  * (src/release/platform-keys.ts, PROTOCOL.md §9.1).
  *
- * KS_TENANT, KS_ENFORCER           ids at the control plane (must match the commands)
+ * KS_TENANT, KS_ENFORCER           ids at the control plane (must match the commands). Not needed
+ *                                  with KS_PAIRING_CODE: the connector then pairs itself (self-pair.ts)
+ * KS_PAIRING_CODE                  one-time pairing code from the control plane (install button)
  * KS_MODE                          report-only (default) | enforce
  * KS_PLATFORM_MAX_LEVEL            0–3, default 1
  * KS_REQUIRE_TWO_FOR_LOCKDOWN      true (default) | false

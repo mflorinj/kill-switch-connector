@@ -9,10 +9,17 @@
 //   and status requests to the control plane (PROTOCOL.md §6, §9.4). The Function may only use it.
 // - Application Insights (Entra authentication only) for logs.
 //
-// Graph permissions are NOT granted here: the organisation's administrator grants them with
-// infra/grant-graph-permissions.sh after reading what they are.
+// - With grantGraphPermissions (default), the deployment grants the managed identity exactly the
+//   Microsoft Graph permissions listed below (graphPermissions), as the administrator who deploys
+//   (Privileged Role Administrator or Global Administrator). Off: grant them with
+//   infra/grant-graph-permissions.sh instead.
+// - With installVersion (set in every release's azuredeploy.json), a deployment script downloads
+//   that release's connector.zip, checks its SHA-256 against installSha256 (also set by the release,
+//   in this attested template) and installs it. Empty: install with scripts/install.sh instead.
 
 targetScope = 'resourceGroup'
+
+extension microsoftGraphV1
 
 @description('Azure region.')
 param location string = resourceGroup().location
@@ -93,6 +100,15 @@ param controlPlaneUrl string = ''
   '24'
 ])
 param nodeVersion string = '24'
+
+@description('Grant the Microsoft Graph permissions in this deployment (needs Privileged Role Administrator or Global Administrator). Off: run infra/grant-graph-permissions.sh afterwards.')
+param grantGraphPermissions bool = true
+
+@description('Release to install (set by the release, e.g. v0.4.0). Empty: install with scripts/install.sh.')
+param installVersion string = ''
+
+@description('SHA-256 of that release\'s connector.zip (set by the release). The package is installed only if it matches.')
+param installSha256 string = ''
 
 @description('Object id of the administrator who sets up the connector: may upload the pilot commands blob (Storage Blob Data Contributor) and pair it with the control plane (Key Vault Crypto User on the connector key). Optional.')
 param uploaderObjectId string = ''
@@ -365,7 +381,113 @@ resource uploader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!em
   }
 }
 
-@description('Grant the Graph permissions to this identity with infra/grant-graph-permissions.sh.')
+// ---- Microsoft Graph permissions (same list and reasons as infra/grant-graph-permissions.sh) ----
+
+var graphAppId = '00000003-0000-0000-c000-000000000000'
+var defenderAppId = 'fc780465-2017-40d4-a0c5-307022471b92' // WindowsDefenderATP
+var graphPermissions = concat([
+  'GroupMember.ReadWrite.All' // membership of the Kill-Switch groups
+  'User.RevokeSessions.All' // sign a user out everywhere
+  'Policy.Read.All' // read the Kill-Switch Conditional Access policies
+  'Policy.ReadWrite.ConditionalAccess' // switch those policies on and off; setup creates them once
+  'Group.Create' // setup creates the two Kill-Switch groups once
+  'Policy.ReadWrite.Authorization' // organisation-wide level 2: users' consent to apps off
+], defenderIsolate ? ['Directory.Read.All'] : []) // a user's devices, to find them in Defender
+var defenderPermissions = defenderIsolate ? [
+  'Machine.Read.All' // find a device in Defender
+  'Machine.Isolate' // isolate and release it
+] : []
+
+resource graphSp 'Microsoft.Graph/servicePrincipals@v1.0' existing = if (grantGraphPermissions) {
+  appId: graphAppId
+}
+
+resource graphGrants 'Microsoft.Graph/appRoleAssignedTo@v1.0' = [for p in graphPermissions: if (grantGraphPermissions) {
+  appRoleId: filter(graphSp!.appRoles, r => r.value == p)[0].id
+  principalId: app.identity.principalId
+  resourceId: graphSp!.id
+}]
+
+resource defenderSp 'Microsoft.Graph/servicePrincipals@v1.0' existing = if (grantGraphPermissions && defenderIsolate) {
+  appId: defenderAppId
+}
+
+resource defenderGrants 'Microsoft.Graph/appRoleAssignedTo@v1.0' = [for p in defenderPermissions: if (grantGraphPermissions && defenderIsolate) {
+  appRoleId: filter(defenderSp!.appRoles, r => r.value == p)[0].id
+  principalId: app.identity.principalId
+  resourceId: defenderSp!.id
+}]
+
+// ---- Installing the package from the release (no terminal) ----
+
+var roleWebsiteContributor = 'de139f84-1756-47ae-9be6-808fbbe84772'
+var install = !empty(installVersion) && !empty(installSha256)
+
+// Only for the deployment script: may deploy a package to this Function App, nothing else.
+resource installer 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (install) {
+  name: '${namePrefix}-install-${suffix}'
+  location: location
+}
+
+resource installerRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (install) {
+  scope: app
+  name: guid(app.id, installer.id, roleWebsiteContributor)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleWebsiteContributor)
+    principalId: installer!.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// Downloads the release's connector.zip, installs it only if its SHA-256 is the one in this
+// (attested) template, and is removed with its temporary storage when done.
+resource installScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = if (install) {
+  name: 'install-connector'
+  location: location
+  kind: 'AzureCLI'
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${installer.id}': {}
+    }
+  }
+  properties: {
+    azCliVersion: '2.67.0'
+    timeout: 'PT30M'
+    retentionInterval: 'PT1H'
+    cleanupPreference: 'Always'
+    environmentVariables: [
+      { name: 'VERSION', value: installVersion }
+      { name: 'SHA', value: installSha256 }
+      { name: 'RG', value: resourceGroup().name }
+      { name: 'APP', value: app.name }
+    ]
+    scriptContent: '''
+set -euo pipefail
+[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version $VERSION"; exit 1; }
+[[ "$SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "bad sha256"; exit 1; }
+curl -fsSL -o connector.zip "https://github.com/mflorinj/kill-switch-connector/releases/download/$VERSION/connector.zip"
+echo "$SHA  connector.zip" | sha256sum -c -
+# A new role assignment can take a few minutes to reach the Function App.
+for i in $(seq 1 20); do
+  if az functionapp deployment source config-zip -g "$RG" -n "$APP" --src connector.zip -o none; then
+    echo "installed $VERSION"
+    exit 0
+  fi
+  echo "not yet ($i), trying again in 30 seconds"
+  sleep 30
+done
+exit 1
+'''
+  }
+  dependsOn: [
+    installerRole
+    appBlob
+    appTable
+    appKey
+  ]
+}
+
 output principalId string = app.identity.principalId
 output functionAppName string = app.name
 output storageAccountName string = storage.name

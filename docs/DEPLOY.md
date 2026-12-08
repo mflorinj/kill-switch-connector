@@ -70,33 +70,47 @@ records what it changes before it changes it, and only ever undoes its own chang
   says so.
 - Setup runs in report-only mode too: it is the only change the connector makes in report-only.
 
-## 2. Deploy
+## 2. Deploy (one button, no terminal)
 
-**Either** the button (latest release):
+Ask Kill-Switch for a **pairing code for the install button** (valid 24 hours, works once), then:
 
 [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fgithub.com%2Fmflorinj%2Fkill-switch-connector%2Freleases%2Flatest%2Fdownload%2Fazuredeploy.json)
 
-Create a new resource group, fill in the parameters below, and set `uploaderObjectId` to your own
-object id (`az ad signed-in-user show --query id -o tsv`).
+Sign in as a **Global Administrator** (or Privileged Role Administrator with Owner on the
+subscription), create a new resource group, and fill in:
 
-**Or** Cloud Shell, with a specific version:
+| Field | |
+|---|---|
+| Break Glass User Ids | the break-glass accounts' object ids (step 1) |
+| Pairing Code | the code from Kill-Switch |
+| Control Plane Url | `https://panel.kill-switch.com/api` |
+| Mode | `report-only` for the first week |
 
-```bash
-VERSION=v0.1.0
-az group create -n rg-kill-switch -l westeurope
-curl -fsSLO https://github.com/mflorinj/kill-switch-connector/releases/download/$VERSION/azuredeploy.json
-az deployment group create -g rg-kill-switch -f azuredeploy.json \
-  -p ksTenant=pilot ksEnforcer=pilot-m365 \
-     breakGlassUserIds=<break-glass object id>,<another> \
-     controllerKeys=<publicKeySpki 1>,<publicKeySpki 2> \
-     uploaderObjectId=$(az ad signed-in-user show --query id -o tsv) \
-  --query properties.outputs
-```
+The rest has safe defaults. The deployment then, in one go:
 
-Note the outputs `principalId`, `functionAppName` and `storageAccountName`. `mode` defaults to
-`report-only`. The Function App is created without code; it does nothing until step 4.
+1. creates the resources above;
+2. **grants the Graph permissions** listed in [grant-graph-permissions.sh](../infra/grant-graph-permissions.sh)
+   (`grantGraphPermissions`, on by default), as you;
+3. **installs this release's package**: a short-lived deployment script downloads `connector.zip`,
+   installs it only if its SHA-256 is the one in this release's attested template
+   (`installVersion`, `installSha256`), and is deleted with its temporary storage afterwards.
 
-## 3. Grant the Graph permissions
+Within a minute of the deployment, the connector pairs itself with the code and its log says
+`paired as <id>. Confirm fingerprint XXXX-XXXX-XXXX-XXXX at the control plane`. Kill-Switch shows the
+same fingerprint in the dashboard: compare and confirm it there. Until then the connector gets no
+command; in the meantime it creates the Kill-Switch groups and policies (step 1).
+
+Check before you deploy, if you like: the template is `azuredeploy.json` in the release, attested
+like the package (`gh attestation verify azuredeploy.json --repo mflorinj/kill-switch-connector`).
+
+### Or by hand (Cloud Shell)
+
+Set `grantGraphPermissions=false`, leave `installVersion` empty and `pairingCode` empty, note the
+outputs `principalId`, `functionAppName` and `storageAccountName`, and continue with steps 3, 4 and 5b.
+`mode` defaults to `report-only`. The Function App is created without code; it does nothing until
+step 4.
+
+## 3. Grant the Graph permissions (by hand only)
 
 As a Privileged Role Administrator or Global Administrator:
 
@@ -116,7 +130,7 @@ Grant the permissions again (the script only adds what is missing: `Group.Create
 stay in use; the connector finds or creates the rest (the level-2 group and policies, and the
 organisation-wide policies you did not have).
 
-## 4. Install the package
+## 4. Install the package (by hand, and updates)
 
 ```bash
 gh auth login        # once: GitHub.com → HTTPS → Login with a web browser (any GitHub account)
@@ -133,7 +147,8 @@ gh attestation verify connector.zip --repo mflorinj/kill-switch-connector \
   --signer-workflow mflorinj/kill-switch-connector/.github/workflows/release.yml --source-ref refs/tags/$VERSION
 ```
 
-**Update:** run `install.sh` again with the new version. Settings, state and the connector's key
+**Update:** deploy the button again into the same resource group with the same values (it installs
+the newest release), or run `install.sh` again with the new version. Settings, state and the connector's key
 stay as they are.
 
 ## 5. Send commands (pilot, before the control plane)

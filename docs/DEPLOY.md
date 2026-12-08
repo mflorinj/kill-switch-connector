@@ -151,6 +151,15 @@ connector has already seen are ignored. A command is valid for 5 minutes after i
 
 ## 5b. Connect to the control plane
 
+**The simple way (no terminal):** ask Kill-Switch for a pairing code *for the install button*
+(valid 24 hours, works once) and put it in the deployment's `pairingCode` field, with
+`controlPlaneUrl` set to the control plane URL. On its first run the connector pairs itself with
+its own key and keeps the ids in its state table. Its log says
+`paired as <id>. Confirm fingerprint XXXX-XXXX-XXXX-XXXX at the control plane`: confirm exactly that
+fingerprint there. Until then the connector gets no command.
+
+**By hand**, with a code valid 10 minutes:
+
 Instead of the commands blob, the connector can fetch commands from the Kill-Switch control plane.
 Every status it sends is signed with its own key in your Key Vault (PROTOCOL.md §6–7), and the
 control plane's public key is built into the release (`src/release/platform-keys.ts`).

@@ -8,6 +8,7 @@ export { planTenant, planUsers, desiredUserLevels, enforceableLevel, type Levell
 export { ControlPlaneSource, FileCommandSource, pairWithControlPlane, type CommandSource } from './source.ts';
 export { FileEnforcerKey, KeyVaultEnforcerKey, p1363ToDer, VAULT_RESOURCE, type EnforcerKey } from './enforcer-key.ts';
 export { ConflictError, emptyState, FileStateStore, MemoryStateStore, parseState, type ConnectorState, type Layout, type PolicyState, type StateStore } from './state.ts';
-export { TableStateStore } from './table-store.ts';
+export { TablePairingStore, TableStateStore } from './table-store.ts';
+export { MemoryPairingStore, PAIRING_CODE, resolveIds, type Ids, type Pairing, type PairingStore } from './self-pair.ts';
 export { AzureCliTokens, ManagedIdentityTokens, type TokenProvider } from './tokens.ts';
 export { BlobCommandSource } from './blob-source.ts';

@@ -29,6 +29,15 @@ jobs:
       - run: |
           az bicep install
           az bicep build --file infra/main.bicep --outfile azuredeploy.json
+      # The install button installs exactly this release: its version and connector.zip's SHA-256
+      # become the template's defaults (installVersion, installSha256), and the template is attested.
+      - env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          SHA=$(sha256sum connector.zip | cut -d' ' -f1)
+          jq --arg v "$TAG" --arg s "$SHA" \
+            '.parameters.installVersion.defaultValue = $v | .parameters.installSha256.defaultValue = $s' \
+            azuredeploy.json > azuredeploy.tmp && mv azuredeploy.tmp azuredeploy.json
       - run: |
           cp scripts/install.sh install.sh
           sha256sum connector.zip azuredeploy.json install.sh > SHA256SUMS

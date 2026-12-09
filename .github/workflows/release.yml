@@ -65,3 +65,25 @@ jobs:
             echo '```'
           } > notes.md
           gh release create "$TAG" connector.zip azuredeploy.json install.sh SHA256SUMS --title "$TAG" --notes-file notes.md --verify-tag
+      # The Deploy to Azure button cannot read release assets (they redirect to a host without CORS),
+      # so the same, attested azuredeploy.json is also put on the branch "deploy", which the button
+      # reads through raw.githubusercontent.com: azuredeploy.json (latest) and <tag>/azuredeploy.json.
+      - name: Publish the template for the button
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin deploy >/dev/null; then
+            git fetch origin deploy:deploy
+          else
+            git branch deploy "$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 'Templates for the Deploy to Azure button')"
+          fi
+          git worktree add ../pub deploy
+          mkdir -p "../pub/$TAG"
+          cp azuredeploy.json ../pub/azuredeploy.json
+          cp azuredeploy.json "../pub/$TAG/azuredeploy.json"
+          cd ../pub
+          git add -A
+          git commit -m "Template for $TAG"
+          git push origin deploy

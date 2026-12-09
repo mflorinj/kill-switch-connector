@@ -233,11 +233,14 @@ a signal on its own, also within its limit.
 
 Enforcer-initiated, outbound only, over HTTPS:
 
-    POST {control plane}/v1/enforcers/{enforcer}/status   → { "commands": [ signed command, … ] }
+    POST {control plane}/v1/enforcers/{enforcer}/status   → { "commands": [ signed command, … ], "pending"?: true }
 
 The answer holds the published commands with a `seq` higher than `lastSeq`, oldest first (at most
 100). No inbound ports are needed for commands (the setup page in §9.2 is separate and can be
 switched off). Command authenticity never depends on the transport; it comes from the signatures.
+
+`pending: true` means the organisation has not yet confirmed the enforcer's fingerprint (§9.4): the
+answer then holds no commands. It is information for the enforcer's log only and changes no decision.
 
 ## 8. Test vectors
 

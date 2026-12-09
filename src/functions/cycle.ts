@@ -24,6 +24,7 @@ import {
   type ConnectorSettings,
   type StateStore,
 } from '../connector/index.ts';
+import { fingerprintOf } from '../protocol/index.ts';
 
 const tokens = new ManagedIdentityTokens(process.env, process.env.AZURE_CLIENT_ID?.trim() || undefined);
 const stateEndpoint = process.env.KS_STATE_ENDPOINT?.trim();
@@ -44,6 +45,8 @@ const pairing = new TablePairingStore(stateEndpoint, tokens);
 interface Ready { settings: ConnectorSettings; store: StateStore; source: CommandSource; m365: GraphClient; defender: DefenderClient | null }
 let ready: Ready | null = null;
 let lastPairingLog = '';
+let lastSettingsError = '';
+let lastWaitingLog = 0;
 
 /** Settings and clients once the connector knows its ids (from the settings or its own pairing). */
 async function prepare(log: (line: string) => void): Promise<Ready | null> {
@@ -59,7 +62,16 @@ async function prepare(log: (line: string) => void): Promise<Ready | null> {
     },
   });
   if (!ids) return null;
-  const settings = loadSettings({ ...process.env, KS_TENANT: ids.tenant, KS_ENFORCER: ids.enforcer });
+  let settings: ConnectorSettings;
+  try {
+    settings = loadSettings({ ...process.env, KS_TENANT: ids.tenant, KS_ENFORCER: ids.enforcer });
+  } catch (e) {
+    // A setting is missing or wrong: say which, once, and do nothing until it is fixed.
+    const msg = `not running: ${e instanceof Error ? e.message : String(e)}. Fix the app setting; the connector does nothing until then.`;
+    if (msg !== lastSettingsError) log(msg);
+    lastSettingsError = msg;
+    return null;
+  }
   const source: CommandSource = settings.controlPlaneUrl
     ? new ControlPlaneSource(settings.controlPlaneUrl, settings.config.enforcer, openKey)
     : settings.commandsBlobUrl
@@ -109,5 +121,11 @@ app.timer('cycle', {
       log: (line) => ctx.log(line),
     });
     if (!report.ok) ctx.warn(JSON.stringify({ stopped: report.stopped, errors: report.errors }));
+    // Until the fingerprint is confirmed at the control plane, say so every 10 minutes, with it.
+    if (r.source instanceof ControlPlaneSource && r.source.awaitingConfirmation && Date.now() - lastWaitingLog > 10 * 60_000) {
+      lastWaitingLog = Date.now();
+      const fp = await openKey().then((k) => fingerprintOf(k.publicKey)).catch(() => '?');
+      ctx.log(`waiting for confirmation: confirm fingerprint ${fp} for ${settings.config.enforcer} at the control plane`);
+    }
   },
 });

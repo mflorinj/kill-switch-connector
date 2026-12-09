@@ -181,3 +181,15 @@ test('a status that cannot be sent at once keeps its results for the next cycle'
   await src.fetch(4);
   assert.deepEqual((seen[1] as { results: unknown }).results, [{ seq: 4, result: 'applied' }]);
 });
+
+test('status: `pending: true` says the fingerprint is not confirmed yet; only information', async () => {
+  const key = enforcerKey();
+  let pending = true;
+  const fetchFn = async () => new Response(JSON.stringify({ commands: [], ...(pending ? { pending: true } : {}) }), { status: 200 });
+  const src = new ControlPlaneSource('https://cp.example/api', 'enf_1', async () => key, fetchFn, () => T0);
+  assert.deepEqual(await src.fetch(0), []);
+  assert.equal(src.awaitingConfirmation, true);
+  pending = false;
+  await src.fetch(0);
+  assert.equal(src.awaitingConfirmation, false, 'confirmed: the log stops asking');
+});

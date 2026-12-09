@@ -58,6 +58,8 @@ export class ControlPlaneSource implements CommandSource {
   private readonly now: () => number;
   private lastAt = 0;
   private pending: ResultReport[] = [];
+  /** The control plane's last answer said the fingerprint is not confirmed yet (PROTOCOL.md §7). */
+  awaitingConfirmation = false;
 
   constructor(base: string, enforcer: string, key: () => Promise<EnforcerKey>, fetchFn: Fetch = (u, i) => fetch(u, { ...i, redirect: 'error' }), now: () => number = Date.now) {
     this.base = controlPlaneBase(base);
@@ -95,8 +97,9 @@ export class ControlPlaneSource implements CommandSource {
     const url = new URL(`v1/enforcers/${encodeURIComponent(this.enforcer)}/status`, this.base);
     const res = await this.fetchFn(url.toString(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (!res.ok) throw new Error(`control plane: HTTP ${res.status}`);
-    const parsed = (await readJson(res, 'control plane')) as { commands?: unknown };
+    const parsed = (await readJson(res, 'control plane')) as { commands?: unknown; pending?: unknown };
     if (!Array.isArray(parsed.commands)) throw new Error('control plane: no commands array');
+    this.awaitingConfirmation = parsed.pending === true;
     // Delivered: drop exactly what was sent (more may have been queued meanwhile).
     this.pending = this.pending.slice(results.length);
     return parsed.commands.slice(0, MAX_COMMANDS_PER_FETCH);

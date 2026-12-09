@@ -74,7 +74,7 @@ records what it changes before it changes it, and only ever undoes its own chang
 
 Ask Kill-Switch for a **pairing code for the install button** (valid 24 hours, works once), then:
 
-[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fgithub.com%2Fmflorinj%2Fkill-switch-connector%2Freleases%2Flatest%2Fdownload%2Fazuredeploy.json)
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fmflorinj%2Fkill-switch-connector%2Fdeploy%2Fazuredeploy.json)
 
 Sign in as a **Global Administrator** (or Privileged Role Administrator with Owner on the
 subscription), create a new resource group, and fill in:
@@ -100,8 +100,10 @@ Within a minute of the deployment, the connector pairs itself with the code and 
 same fingerprint in the dashboard: compare and confirm it there. Until then the connector gets no
 command; in the meantime it creates the Kill-Switch groups and policies (step 1).
 
-Check before you deploy, if you like: the template is `azuredeploy.json` in the release, attested
-like the package (`gh attestation verify azuredeploy.json --repo mflorinj/kill-switch-connector`).
+Check before you deploy, if you like: the button reads `azuredeploy.json` from the branch `deploy`,
+the same file as in the release (compare it with `SHA256SUMS` there), attested like the package
+(`gh attestation verify azuredeploy.json --repo mflorinj/kill-switch-connector`). A specific version
+is at `deploy/<version>/azuredeploy.json`.
 
 ### Or by hand (Cloud Shell)
 

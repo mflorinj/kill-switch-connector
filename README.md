@@ -72,7 +72,10 @@ Every 30 seconds ([src/connector/cycle.ts](src/connector/cycle.ts)):
 - `GroupMember.ReadWrite.All`: membership of the Kill-Switch groups.
 - `User.RevokeSessions.All`: sign a user out everywhere.
 - `Policy.Read.All` and `Policy.ReadWrite.ConditionalAccess`: read the Kill-Switch policies and
-  switch them on and off. The connector never creates, edits or deletes a policy's conditions.
+  switch them on and off. Setup creates them once; after that the connector never edits or deletes a
+  policy's conditions. For country blocks ([PROTOCOL.md §1.1](PROTOCOL.md)) it keeps one named
+  location, "Kill-Switch blocked countries", and sets its list of countries while a block is in
+  force. Countries in `KS_ALLOWED_COUNTRIES` are never blocked.
 
 Every Graph request the connector can make is in [src/connector/graph.ts](src/connector/graph.ts).
 

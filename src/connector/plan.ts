@@ -68,7 +68,8 @@ export function desiredUserLevels(
   const prot: string[] = [];
   for (const [key, s] of Object.entries(state.levels)) {
     const level = levelInForce(s, nowMs);
-    if (level === 0 || key === 'tenant') continue;
+    // Country scopes are not users: they become the country block (countries.ts).
+    if (level === 0 || key === 'tenant' || key.startsWith('country:')) continue;
     if (!key.startsWith('user:')) {
       unsupported.push(key);
       continue;

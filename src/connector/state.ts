@@ -57,6 +57,15 @@ export interface ConnectorState extends EnforcerState {
   isolated?: Record<string, IsolatedMachine>;
   /** What setup found or created. Settings with ids take precedence. */
   layout?: Layout;
+  /** Country blocks (PROTOCOL.md §1.1): the named location and policy, and whether the connector switched the policy on. */
+  countries?: CountryRecord;
+}
+
+export interface CountryRecord {
+  location?: string;
+  policy?: string;
+  /** The connector switched the policy on (recorded before it does); restored when no country is blocked. */
+  on?: AppliedPolicy;
 }
 
 export interface AuditEntry {
@@ -148,6 +157,24 @@ export function parseState(text: string): ConnectorState {
     out.isolated = iso;
   }
   if (v.layout !== undefined) out.layout = parseLayout(v.layout);
+  if (v.countries !== undefined) {
+    const c = v.countries;
+    if (!isObj(c)) throw new Error('state: bad countries');
+    const rec: CountryRecord = {};
+    for (const k of ['location', 'policy'] as const) {
+      if (c[k] === undefined) continue;
+      if (typeof c[k] !== 'string' || !GUID.test(c[k] as string)) throw new Error(`state: bad countries ${k}`);
+      rec[k] = c[k] as string;
+    }
+    if (c.on !== undefined) {
+      const a = c.on;
+      if (!isObj(a) || (a.previous !== 'disabled' && a.previous !== 'enabledForReportingButNotEnforced') || typeof a.at !== 'string') {
+        throw new Error('state: bad countries record');
+      }
+      rec.on = { previous: a.previous, at: a.at };
+    }
+    out.countries = rec;
+  }
   return out;
 }
 

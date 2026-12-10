@@ -50,7 +50,7 @@ function config(over: Partial<EnforcerConfig> = {}): EnforcerConfig {
 
 let seq = 0;
 function command(
-  o: { action?: 'raise' | 'release'; user?: string; group?: string; tenant?: boolean; level: number; expiresAt?: string | null; now?: number },
+  o: { action?: 'raise' | 'release'; user?: string; group?: string; tenant?: boolean; country?: string; level: number; expiresAt?: string | null; now?: number },
   signers: { kp: { privateKey: KeyObject; publicKey: KeyObject }; role: 'platform' | 'controller' }[],
 ) {
   const now = o.now ?? T0;
@@ -61,7 +61,7 @@ function command(
     enforcer: 'e1',
     seq,
     action: o.action ?? 'raise',
-    scope: o.tenant ? { type: 'tenant' } : o.group ? { type: 'group', id: o.group } : { type: 'user', id: o.user ?? ALICE },
+    scope: o.tenant ? { type: 'tenant' } : o.country ? { type: 'country', id: o.country } : o.group ? { type: 'group', id: o.group } : { type: 'user', id: o.user ?? ALICE },
     level: o.level,
     expiresAt: o.expiresAt ?? null,
     reason: 'test',
@@ -148,6 +148,27 @@ class FakeM365 implements M365 {
   async userDeviceIds(u: string): Promise<string[]> {
     return this.devices.get(u) ?? [];
   }
+  locations = new Map<string, { displayName: string; countries: string[] }>();
+  async findNamedLocations(name: string) {
+    return [...this.locations].filter(([, l]) => l.displayName === name).map(([id, l]) => ({ id, displayName: l.displayName }));
+  }
+  async createNamedLocation(body: Record<string, unknown>): Promise<string> {
+    const id = `dd000000-0000-4000-8000-${String(this.locations.size + 1).padStart(12, '0')}`;
+    this.locations.set(id, { displayName: String(body.displayName), countries: [...(body.countriesAndRegions as string[])] });
+    this.calls.push(`create location ${(body.countriesAndRegions as string[]).join(',')}`);
+    return id;
+  }
+  async getLocationCountries(id: string): Promise<string[]> {
+    const l = this.locations.get(id);
+    if (!l) throw new Error('no such location');
+    return [...l.countries].sort();
+  }
+  async setLocationCountries(id: string, countries: readonly string[]): Promise<void> {
+    const l = this.locations.get(id);
+    if (!l) throw new Error('no such location');
+    l.countries = [...countries];
+    this.calls.push(`location ${countries.join(',')}`);
+  }
 }
 
 class Queue implements CommandSource {
@@ -159,7 +180,7 @@ class Queue implements CommandSource {
   }
 }
 
-function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config()) {
+function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config(), extra: { allowedCountries?: ReadonlySet<string>; setup?: 'create' | 'off' } = {}) {
   const store = new MemoryStateStore();
   const m365 = new FakeM365();
   const source = new Queue();
@@ -179,6 +200,7 @@ function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config()) {
       reportOnlyMemo,
       rejectionMemo,
       now: () => now,
+      ...extra,
     });
   return { store, m365, source, run, setNow: (t: number) => (now = t) };
 }
@@ -880,4 +902,94 @@ test('setup: with security defaults on, a group policy is created in report-only
   const users = m365.created.filter((p) => String(p.displayName).endsWith('(users)'));
   assert.deepEqual(users.map((p) => p.state), ['enabledForReportingButNotEnforced', 'enabledForReportingButNotEnforced']);
   assert.ok(r.errors.some((e) => e.startsWith('note:') && e.includes('security defaults')));
+});
+
+// ---- Country blocks (PROTOCOL.md §1.1) ----
+
+const DK = new Set(['DK']);
+const inHours = (h: number, from = T0) => new Date(from + h * 3600_000).toISOString();
+
+test('country block: one controller blocks CN for 24 hours; the connector creates the location and policy and switches it on', async () => {
+  const cfg = config({ allowedCountries: DK });
+  const { store, m365, source, run, setNow } = setup('enforce', cfg, { allowedCountries: DK, setup: 'create' });
+  source.items.push(command({ country: 'CN', level: 2, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }]));
+  const r = await run();
+  assert.deepEqual(r.decisions.map((d) => d.decision), ['applied']);
+  assert.equal(r.ok, true, r.errors.join('; '));
+  const loc = [...m365.locations.values()][0];
+  assert.deepEqual(loc?.countries, ['CN']);
+  const pol = [...m365.policies.values()].find((p) => p.displayName === 'Kill-Switch blocked countries');
+  assert.equal(pol?.state, 'enabled');
+  assert.deepEqual(pol?.excludeUsers, [GLASS], 'break-glass excluded');
+  assert.equal(r.done.countries, 'CN');
+  assert.ok(stored(store).countries.on, 'the connector remembers it switched the policy on');
+  assert.deepEqual(r.plan?.add, [], 'a country is not a user');
+
+  // A second country joins the same location; nothing else changes.
+  source.items.push(command({ country: 'RU', level: 2, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  assert.deepEqual(loc?.countries, ['CN', 'RU']);
+
+  // After 25 hours both blocks have ended: the policy is switched off again, the list is left.
+  setNow(T0 + 25 * 3600_000);
+  const r3 = await run();
+  assert.equal(pol?.state, 'disabled');
+  assert.equal(r3.done.countries, 'off');
+  assert.equal(stored(store).countries.on, undefined);
+  assert.deepEqual(loc?.countries, ['CN', 'RU']);
+});
+
+test('country block: needs the organisation\'s own country list, never blocks one of its countries, never from the control plane alone above its limit', async () => {
+  // No KS_ALLOWED_COUNTRIES: refused.
+  {
+    const { source, run, m365 } = setup('enforce', config(), { setup: 'create' });
+    source.items.push(command({ country: 'CN', level: 2, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }]));
+    const r = await run();
+    assert.deepEqual(r.decisions.map((d) => d.code), ['protected_scope']);
+    assert.equal(m365.locations.size, 0);
+  }
+  const cfg = config({ allowedCountries: DK });
+  const { source, run, m365 } = setup('enforce', cfg, { allowedCountries: DK, setup: 'create' });
+  source.items.push(command({ country: 'DK', level: 2, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }, { kp: c2, role: 'controller' }]));
+  source.items.push(command({ country: 'CN', level: 2, expiresAt: inHours(24) }, [{ kp: platform, role: 'platform' }]));
+  const r = await run();
+  assert.deepEqual(r.decisions.map((d) => d.code), ['protected_scope', 'not_authorized']);
+  assert.equal(m365.locations.size, 0);
+});
+
+test('country block: the envelope rules — level 2 with an expiry of at most 7 days, opened only to 0, by two', async () => {
+  const cfg = config({ allowedCountries: DK });
+  const { source, run, store } = setup('enforce', cfg, { allowedCountries: DK, setup: 'create' });
+  source.items.push(command({ country: 'CN', level: 1, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }]));
+  source.items.push(command({ country: 'CN', level: 2, expiresAt: null }, [{ kp: c1, role: 'controller' }]));
+  source.items.push(command({ country: 'CN', level: 2, expiresAt: inHours(24 * 8) }, [{ kp: c1, role: 'controller' }]));
+  source.items.push(command({ country: 'cn', level: 2, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }]));
+  const r = await run();
+  assert.deepEqual(r.decisions.map((d) => d.code), ['bad_envelope', 'bad_envelope', 'bad_envelope', 'bad_envelope']);
+  source.items.push(command({ country: 'CN', level: 2, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }]));
+  source.items.push(command({ action: 'release', country: 'CN', level: 0 }, [{ kp: c1, role: 'controller' }]));
+  source.items.push(command({ action: 'release', country: 'CN', level: 0 }, [{ kp: c1, role: 'controller' }, { kp: c2, role: 'controller' }]));
+  const r2 = await run();
+  assert.deepEqual(r2.decisions.map((d) => d.code ?? d.decision), ['applied', 'not_authorized', 'applied']);
+  assert.equal(stored(store).levels['country:CN'], undefined);
+});
+
+test('country block: a policy that does not exclude the break-glass accounts is never switched on', async () => {
+  const cfg = config({ allowedCountries: DK });
+  const { source, run, m365 } = setup('enforce', cfg, { allowedCountries: DK, setup: 'create' });
+  const P = 'ee000000-0000-4000-8000-000000000001';
+  m365.policies.set(P, { id: P, displayName: 'Kill-Switch blocked countries', state: 'disabled', excludeUsers: [] });
+  source.items.push(command({ country: 'CN', level: 2, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }]));
+  const r = await run();
+  assert.equal(m365.policies.get(P)?.state, 'disabled');
+  assert.ok(r.errors.some((e) => e.includes('break-glass not excluded')));
+});
+
+test('country block: report-only changes nothing and says what it would do', async () => {
+  const cfg = config({ allowedCountries: DK });
+  const { source, run, m365, store } = setup('report-only', cfg, { allowedCountries: DK, setup: 'create' });
+  source.items.push(command({ country: 'CN', level: 2, expiresAt: inHours(24) }, [{ kp: c1, role: 'controller' }]));
+  await run();
+  assert.equal(m365.locations.size, 0);
+  assert.ok(store.audit.some((a) => a.detail?.includes('countries=CN')));
 });

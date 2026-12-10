@@ -121,6 +121,10 @@ test('the cycle sends what is in force and reports its decisions', async () => {
     getUserConsent: async () => [],
     setUserConsent: async () => {},
     userDeviceIds: async () => [],
+    findNamedLocations: async () => [],
+    createNamedLocation: async () => { throw new Error('no'); },
+    getLocationCountries: async () => [],
+    setLocationCountries: async () => {},
   };
   const store = new MemoryStateStore();
   const deps = {

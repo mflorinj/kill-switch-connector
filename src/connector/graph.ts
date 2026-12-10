@@ -12,6 +12,8 @@
  * - Group.Create — setup creates the two Kill-Switch groups once.
  * - Policy.ReadWrite.Authorization — organisation-wide level 2 switches off users' consent to apps.
  * - Directory.Read.All — only with Defender isolation: a user's devices.
+ * - Policy.ReadWrite.ConditionalAccess also covers the one named location the connector keeps for
+ *   country blocks (PROTOCOL.md §1.1): it creates it once and sets its list of countries.
  */
 import { POLICY_STATES, type PolicyState } from './state.ts';
 import { GRAPH_RESOURCE, type TokenProvider } from './tokens.ts';
@@ -65,7 +67,14 @@ export interface M365 {
   setUserConsent(policyIds: string[]): Promise<void>;
   /** The Entra device ids of a user's registered and owned devices. */
   userDeviceIds(userId: string): Promise<string[]>;
+  /** Country blocks: named locations with exactly this name, and the countries of one. */
+  findNamedLocations(displayName: string): Promise<NamedObject[]>;
+  createNamedLocation(body: Record<string, unknown>): Promise<string>;
+  getLocationCountries(locationId: string): Promise<string[]>;
+  setLocationCountries(locationId: string, countries: readonly string[]): Promise<void>;
 }
+
+const COUNTRY_CODE = /^[A-Z]{2}$/;
 
 function requireGuid(id: string, what: string): string {
   if (!isGuid(id)) throw new GraphError(0, 'bad_id', `${what} is not an object id`);
@@ -259,6 +268,46 @@ export class GraphClient implements M365 {
       for (const d of b.value ?? []) if (typeof d.deviceId === 'string' && isGuid(d.deviceId)) ids.add(d.deviceId.toLowerCase());
     }
     return [...ids].sort();
+  }
+
+  async findNamedLocations(displayName: string): Promise<NamedObject[]> {
+    const name = displayName.replace(/'/g, "''");
+    const res = await this.call('GET', `${BASE}/identity/conditionalAccess/namedLocations?$filter=${encodeURIComponent(`displayName eq '${name}'`)}`);
+    if (!res.ok) await this.fail(res, 'find named locations');
+    const b = (await res.json()) as { value?: { id?: unknown; displayName?: unknown }[] };
+    return (b.value ?? [])
+      .filter((l) => typeof l.id === 'string' && isGuid(l.id) && l.displayName === displayName)
+      .map((l) => ({ id: (l.id as string).toLowerCase(), displayName }));
+  }
+
+  async createNamedLocation(body: Record<string, unknown>): Promise<string> {
+    const res = await this.call('POST', `${BASE}/identity/conditionalAccess/namedLocations`, body);
+    if (!res.ok) await this.fail(res, 'create named location');
+    const b = (await res.json()) as { id?: unknown };
+    if (typeof b.id !== 'string' || !isGuid(b.id)) throw new GraphError(0, 'bad_answer', 'create named location: no id');
+    return b.id.toLowerCase();
+  }
+
+  async getLocationCountries(locationId: string): Promise<string[]> {
+    const id = requireGuid(locationId, 'named location id');
+    const res = await this.call('GET', `${BASE}/identity/conditionalAccess/namedLocations/${id}`);
+    if (!res.ok) await this.fail(res, 'read named location');
+    const b = (await res.json()) as { countriesAndRegions?: unknown };
+    const c = b.countriesAndRegions;
+    if (!Array.isArray(c) || !c.every((x) => typeof x === 'string' && COUNTRY_CODE.test(x))) {
+      throw new GraphError(0, 'bad_answer', 'named location: not a list of countries');
+    }
+    return [...(c as string[])].sort();
+  }
+
+  async setLocationCountries(locationId: string, countries: readonly string[]): Promise<void> {
+    const id = requireGuid(locationId, 'named location id');
+    if (!countries.length || !countries.every((x) => COUNTRY_CODE.test(x))) throw new GraphError(0, 'bad_countries', 'not a list of countries');
+    const res = await this.call('PATCH', `${BASE}/identity/conditionalAccess/namedLocations/${id}`, {
+      '@odata.type': '#microsoft.graph.countryNamedLocation',
+      countriesAndRegions: [...countries].sort(),
+    });
+    if (!res.ok) await this.fail(res, 'set named location countries');
   }
 
   async revokeSessions(userId: string): Promise<void> {

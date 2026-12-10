@@ -32,12 +32,28 @@ The protocol assumes the control plane **can be compromised**. Its guarantees ho
 | 2 | Quarantine | The scope is shut out; sessions and tokens revoked |
 | 3 | Lockdown | Everything closed except break-glass access |
 
-A **scope** is `{ "type": "tenant" }`, `{ "type": "group", "id": "<id>" }` or
-`{ "type": "user", "id": "<id>" }`. The effective level of a user is the highest level in force for
+A **scope** is `{ "type": "tenant" }`, `{ "type": "group", "id": "<id>" }`,
+`{ "type": "user", "id": "<id>" }` or `{ "type": "country", "id": "<ISO code>" }` (§1.1). The effective level of a user is the highest level in force for
 the user, any group the user is in, and the tenant.
 
 A level may carry an `expiresAt`. An expired level counts as 0. Only tightening may set or extend an
 expiry; shortening an expiry is a lowering.
+
+### 1.1 Country scopes
+
+`{ "type": "country", "id": "CN" }` (an ISO 3166-1 alpha-2 code in capitals) blocks sign-in from that
+country for the whole organisation, for example during a password spray from abroad. It is not a
+user, a group or the tenant, and does not change anyone's effective level.
+
+- A `raise` of a country scope is to level 2 only, and must carry an `expiresAt` at most 7 days
+  after `issuedAt`: a country block always ends by itself. It may be extended by a new `raise` with a
+  later expiry.
+- A `release` of a country scope is to level 0 only, and needs two controllers like every release.
+- The enforcer keeps its own list of the countries the organisation works from (the connector:
+  `KS_ALLOWED_COUNTRIES`). A `raise` of one of them, or of any country while the list is empty, is
+  rejected with `protected_scope`, whoever signed it.
+- The connector enforces the country scopes in force with one Conditional Access named location and
+  one policy that blocks sign-in from it for everyone except the break-glass accounts.
 
 ## 2. Keys
 
@@ -150,6 +166,7 @@ A rejected command never changes the state. Reject codes, in the order they are 
 | `role_mismatch` | `role` does not match the enforcer's own list for that key |
 | `bad_signature` | A signature does not verify over the canonical bytes |
 | `not_authorized` | Valid signatures, but not enough of them for this command |
+| `protected_scope` | A country block of a country the organisation works from, or with no such list (§1.1) |
 
 The enforcer's state (levels per scope, highest `seq`, enrolled keys, `platformMaxLevel`) is stored
 in the organisation's own environment. A lost or unreadable state is treated as "keep what is
@@ -224,7 +241,7 @@ a signal on its own, also within its limit.
 - Signed like a status (§6), with the same freshness rules; `at` must be later than the enforcer's
   previous signal.
 - `level` 0 is information only; 1–3 is a suggestion. `count`, `windowMin`, `country` (two letters)
-  and `label` may be `null`. `label` is for people only, like a command's label: never content.
+  and `label` may be `null`. A signal with a country scope (§1.1) suggests blocking that country. `label` is for people only, like a command's label: never content.
 - The same `id` twice is one signal (several instances, retries). The control plane may limit how
   many signals an enforcer sends and refuses the rest (`429`).
 - Transport: `POST {control plane}/v1/enforcers/{enforcer}/signals` → `202 { "accepted": true, … }`.

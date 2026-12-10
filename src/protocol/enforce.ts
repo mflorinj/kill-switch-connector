@@ -24,6 +24,11 @@ export interface EnforcerConfig {
   platformMaxLevel: Level;
   /** Tenant-wide level 3 needs two controllers. */
   requireTwoForTenantLockdown: boolean;
+  /**
+   * Countries the organisation works from (ISO codes). A command that blocks one of them is
+   * rejected (`protected_scope`), whoever signed it. Absent or empty: no country may be blocked.
+   */
+  allowedCountries?: ReadonlySet<string>;
 }
 
 export interface ScopeState {
@@ -49,7 +54,8 @@ export type RejectCode =
   | 'unknown_key'
   | 'role_mismatch'
   | 'bad_signature'
-  | 'not_authorized';
+  | 'not_authorized'
+  | 'protected_scope';
 
 export type Decision =
   | { decision: 'applied' | 'noop'; state: EnforcerState; platform: boolean; controllers: string[] }
@@ -113,6 +119,11 @@ export function decide(config: EnforcerConfig, state: EnforcerState, command: un
     if (!allowed) return reject('not_authorized', state);
   } else if (c < 2) {
     return reject('not_authorized', state);
+  }
+  // A country block needs the organisation's own list of countries it works from, and never hits one.
+  if (e.action === 'raise' && e.scope.type === 'country') {
+    const allowed = config.allowedCountries;
+    if (!allowed || allowed.size === 0 || allowed.has(e.scope.id)) return reject('protected_scope', state);
   }
 
   // 5–6. The effect. Only an authorised command moves lastSeq.

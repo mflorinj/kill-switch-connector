@@ -16,7 +16,9 @@ import { decide, levelsInForce, parseEnvelope, parseSignedCommand, scopeKey, typ
 import { levelInForce } from '../protocol/index.ts';
 import type { Defender } from './defender.ts';
 import { GraphError, type M365 } from './graph.ts';
+import { countriesInForce, countriesRefused } from './countries.ts';
 import { enforceableLevel, planTenant, planUsers, type LevelledPolicy, type TenantPlan, type UserPlan } from './plan.ts';
+import { COUNTRY_LOCATION_NAME, COUNTRY_POLICY_NAME, countryLocationTemplate, countryPolicyTemplate } from './templates.ts';
 import { ensureLayout, layoutComplete, mergeLayout, recentlyCreated, SECURITY_DEFAULTS_HINT } from './setup.ts';
 import type { CommandSource } from './source.ts';
 import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } from './state.ts';
@@ -48,6 +50,8 @@ export interface CycleDeps {
   lockdownExcludeUserIds?: readonly string[];
   /** Break-glass accounts (Entra object ids): never targeted, must be excluded from every policy. */
   breakGlassUserIds?: readonly string[];
+  /** Countries the organisation works from: never blocked. Empty: no country is blocked. */
+  allowedCountries?: ReadonlySet<string>;
   store: StateStore;
   source: CommandSource;
   m365: M365;
@@ -91,6 +95,8 @@ export interface Done {
   isolated: string[];
   released: string[];
   consent?: 'off' | 'restored';
+  /** The blocked countries were set (the list), or the country policy switched off. */
+  countries?: string;
 }
 
 const emptyDone = (): Done => ({ added: [], added2: [], revoked: [], removed: [], removed2: [], enabled: [], restored: [], isolated: [], released: [] });
@@ -327,7 +333,20 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     if (toRelease.length && !d.defender) report.errors.push(`isolated devices to release, but Defender isolation is off: ${toRelease.join(',')}`);
   }
 
+  // Country blocks (countries.ts): what is in force, and what is refused here.
+  const allowedCountries = d.allowedCountries ?? new Set<string>();
+  const blockCountries = countriesInForce(state, now(), allowedCountries);
+  const refused = countriesRefused(state, now(), allowedCountries);
+  if (refused.length) {
+    report.errors.push(
+      allowedCountries.size
+        ? `note: country block not enforced, the organisation works from: ${refused.join(',')}`
+        : `note: country block not enforced, KS_ALLOWED_COUNTRIES is not set: ${refused.join(',')}`,
+    );
+  }
+  const countryChange = blockCountries.length > 0 || Boolean(state.countries?.on);
   const wouldChange =
+    countryChange ||
     (userPlan && (userPlan.add.length || userPlan.add2.length || userPlan.revoke.length || userPlan.remove.length || userPlan.remove2.length)) ||
     (tenantPlan && (tenantPlan.enable.length || tenantPlan.restore.length)) ||
     (consent && consent.action !== 'forget') ||
@@ -346,6 +365,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
         `consent=${consent && consent.action !== 'forget' ? consent.action : ''}`,
         `isolate=${toIsolate.map((x) => x.machine).join(',')}`,
         `release=${d.defender ? toRelease.join(',') : ''}`,
+        `countries=${blockCountries.join(',')}${!blockCountries.length && state.countries?.on ? 'off' : ''}`,
       ].join(' ');
       const memo = d.reportOnlyMemo;
       const t = now();
@@ -458,6 +478,9 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     }
   }
 
+  // Country blocks: tightening and undoing in one place (countries.ts).
+  const countriesNow = await enforceCountries(blockCountries);
+
   // Then undo what is no longer in force.
   for (const u of userPlan?.remove2 ?? []) {
     try {
@@ -519,12 +542,12 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
   if (changed.length) {
     await audit({ kind: 'enforce', detail: changed.map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : v}`).join(' ') });
   }
-  const before = JSON.stringify([state.applied, state.policies, state.isolated ?? {}, state.consent ?? null]);
-  const after = JSON.stringify([applied, policies, isolated, consentRecord ?? null]);
+  const before = JSON.stringify([state.applied, state.policies, state.isolated ?? {}, state.consent ?? null, state.countries ?? null]);
+  const after = JSON.stringify([applied, policies, isolated, consentRecord ?? null, countriesNow ?? null]);
   if (before !== after) {
     try {
-      const { consent: _c, ...rest } = state;
-      await d.store.save({ ...rest, applied, policies, isolated, ...(consentRecord ? { consent: consentRecord } : {}) }, etag);
+      const { consent: _c, countries: _k, ...rest } = state;
+      await d.store.save({ ...rest, applied, policies, isolated, ...(consentRecord ? { consent: consentRecord } : {}), ...(countriesNow ? { countries: countriesNow } : {}) }, etag);
     } catch (e) {
       // Microsoft 365 already changed. The next cycle repairs the records: everything switched on
       // or added is already recorded as ours, so at worst sessions are revoked once more.
@@ -532,6 +555,76 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     }
   }
   return finish(report);
+
+  /**
+   * Country blocks in enforce mode. Returns the country record to keep. A failure is reported and
+   * the next cycle tries again; the "on" record is saved before the policy is switched on.
+   */
+  async function enforceCountries(want: string[]): Promise<ConnectorState['countries']> {
+    const rec = { ...(state.countries ?? {}) };
+    try {
+      if (!want.length) {
+        if (!rec.on || !rec.policy) return state.countries;
+        const p = await d.m365.getPolicy(rec.policy);
+        if (p.state === 'enabled') {
+          await d.m365.setPolicyState(rec.policy, rec.on.previous);
+          report.done.countries = 'off';
+        }
+        delete rec.on;
+        return rec;
+      }
+      if (!breakGlass.size) {
+        report.errors.push('country block: no break-glass accounts configured (KS_BREAK_GLASS_USER_IDS), not switched on');
+        return state.countries;
+      }
+      const create = d.setup === 'create';
+      if (!rec.location) {
+        const found = await d.m365.findNamedLocations(COUNTRY_LOCATION_NAME);
+        if (found.length > 1) throw new Error(`more than one named location "${COUNTRY_LOCATION_NAME}"`);
+        if (found[0]) rec.location = found[0].id;
+        else if (create) {
+          rec.location = await d.m365.createNamedLocation(countryLocationTemplate(want));
+          report.done.countries = want.join(',');
+        } else throw new Error(`no named location "${COUNTRY_LOCATION_NAME}" (KS_SETUP=off)`);
+      }
+      if (report.done.countries === undefined) {
+        const cur = await d.m365.getLocationCountries(rec.location);
+        if (cur.join(',') !== want.join(',')) {
+          await d.m365.setLocationCountries(rec.location, want);
+          report.done.countries = want.join(',');
+        }
+      }
+      let fresh = false;
+      if (!rec.policy) {
+        const found = await d.m365.findPolicies(COUNTRY_POLICY_NAME);
+        if (found.length > 1) throw new Error(`more than one policy "${COUNTRY_POLICY_NAME}"`);
+        if (found[0]) rec.policy = found[0].id;
+        else if (create) {
+          rec.policy = await d.m365.createPolicy(countryPolicyTemplate(rec.location, [...breakGlass]));
+          fresh = true;
+        } else throw new Error(`no policy "${COUNTRY_POLICY_NAME}" (KS_SETUP=off)`);
+      }
+      // A policy just created is off and excludes the break-glass accounts (the template). Any other
+      // is read first: never switched on unless it excludes all of them.
+      const p = fresh ? { state: 'disabled' as const, excludeUsers: [...breakGlass] } : await d.m365.getPolicy(rec.policy);
+      const missing = [...breakGlass].filter((b) => !p.excludeUsers.includes(b));
+      if (missing.length) {
+        report.errors.push(`country policy ${rec.policy}: break-glass not excluded (${missing.join(',')}), not switched on`);
+        return rec;
+      }
+      if (p.state !== 'enabled') {
+        rec.on = rec.on ?? { previous: p.state, at: iso() };
+        etag = await d.store.save({ ...state, countries: rec }, etag);
+        state = { ...state, countries: { ...rec } };
+        await d.m365.setPolicyState(rec.policy, 'enabled');
+        report.done.countries = report.done.countries ?? want.join(',');
+      }
+      return rec;
+    } catch (e) {
+      report.errors.push(`country block: ${errText(e)}`);
+      return Object.keys(rec).length ? rec : state.countries;
+    }
+  }
 }
 
 /** Not-yet-enforced scopes are reported but do not make the cycle fail. */

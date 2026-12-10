@@ -25,6 +25,9 @@
  *                                  devices in Microsoft Defender
  * KS_LOCKDOWN_EXCLUDE_USER_IDS     accounts excluded from the lockdown policy setup creates, besides
  *                                  the break-glass accounts (optional)
+ * KS_ALLOWED_COUNTRIES             countries the organisation works from (ISO codes, comma-separated,
+ *                                  e.g. DK). Never blocked; without it no country can be blocked
+ *                                  (PROTOCOL.md §1.1)
  * KS_BREAK_GLASS_USER_IDS          break-glass accounts' object ids, comma-separated. Never targeted;
  *                                  a policy is only switched on if it excludes all of them.
  * KS_STATE_ENDPOINT                https://<account>.table.core.windows.net
@@ -133,6 +136,9 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
     throw new Error('KS_BREAK_GLASS_USER_IDS: at least one break-glass account is required with organisation-wide policies');
   }
 
+  const allowedCountries = (env.KS_ALLOWED_COUNTRIES ?? '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+  for (const c of allowedCountries) if (!/^[A-Z]{2}$/.test(c)) throw new Error('KS_ALLOWED_COUNTRIES: two-letter country codes, comma-separated');
+
   const controlPlaneUrl = env.KS_CONTROL_PLANE_URL?.trim() || undefined;
   const enforcerKeyUrl = env.KS_ENFORCER_KEY?.trim() || undefined;
   if (controlPlaneUrl && !enforcerKeyUrl) throw new Error('KS_ENFORCER_KEY is required with KS_CONTROL_PLANE_URL');
@@ -145,6 +151,7 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
       controllerKeys,
       platformMaxLevel: Number(maxRaw) as Level,
       requireTwoForTenantLockdown: twoRaw === 'true',
+      allowedCountries: new Set(allowedCountries),
     },
     mode: modeRaw,
     setup: setupRaw,

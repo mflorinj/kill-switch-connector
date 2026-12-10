@@ -6,7 +6,7 @@
 import type { Json } from './canonical.ts';
 
 export type Level = 0 | 1 | 2 | 3;
-export type Scope = { type: 'tenant' } | { type: 'group'; id: string } | { type: 'user'; id: string };
+export type Scope = { type: 'tenant' } | { type: 'group'; id: string } | { type: 'user'; id: string } | { type: 'country'; id: string };
 export type Action = 'raise' | 'release';
 
 export interface Envelope {
@@ -41,6 +41,10 @@ export const MAX_SIGNATURES = 6;
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const SCOPE_ID = /^[A-Za-z0-9._@-]{1,128}$/;
+/** A country scope: an ISO 3166-1 alpha-2 code in capitals (PROTOCOL.md §1.1). */
+const COUNTRY = /^[A-Z]{2}$/;
+/** A country block always ends by itself, at most this long after it was issued. */
+export const MAX_COUNTRY_BLOCK_MS = 7 * 24 * 60 * 60_000;
 const REASON = /^[a-z0-9_]{1,40}$/;
 const NONCE = /^[A-Za-z0-9_-]{22}$/;
 const KID = /^[A-Za-z0-9_-]{22}$/;
@@ -74,6 +78,9 @@ function parseScope(v: unknown): Scope | null {
   if ((v.type === 'group' || v.type === 'user') && exactKeys(v, ['id', 'type']) && typeof v.id === 'string' && SCOPE_ID.test(v.id)) {
     return { type: v.type, id: v.id };
   }
+  if (v.type === 'country' && exactKeys(v, ['id', 'type']) && typeof v.id === 'string' && COUNTRY.test(v.id)) {
+    return { type: 'country', id: v.id };
+  }
   return null;
 }
 
@@ -98,6 +105,14 @@ export function parseEnvelope(v: unknown): Envelope | null {
     if (v.action === 'release') return null; // an opened level never expires back to closed
     const exp = parseTime(v.expiresAt);
     if (exp === null || exp <= issued) return null;
+  }
+  // A country is blocked (level 2) for a limited time, or opened (level 0). Nothing in between.
+  if (scope.type === 'country') {
+    if (v.action === 'release' ? v.level !== 0 : v.level !== 2) return null;
+    if (v.action === 'raise') {
+      const exp = parseTime(v.expiresAt);
+      if (exp === null || exp - issued > MAX_COUNTRY_BLOCK_MS) return null;
+    }
   }
   return {
     v: 1,

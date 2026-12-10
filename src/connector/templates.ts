@@ -22,6 +22,35 @@ export const POLICY_NAMES = {
   tenant3: 'Kill-Switch Level 3 (organisation)',
 } as const;
 
+/** The countries blocked by Kill-Switch (PROTOCOL.md §1.1): one named location and one policy. */
+export const COUNTRY_LOCATION_NAME = 'Kill-Switch blocked countries';
+export const COUNTRY_POLICY_NAME = 'Kill-Switch blocked countries';
+
+export function countryLocationTemplate(countries: readonly string[]): Record<string, unknown> {
+  return {
+    '@odata.type': '#microsoft.graph.countryNamedLocation',
+    displayName: COUNTRY_LOCATION_NAME,
+    countriesAndRegions: [...countries].sort(),
+    includeUnknownCountriesAndRegions: false,
+    countryLookupMethod: 'clientIpAddress',
+  };
+}
+
+/** No sign-in from the blocked countries, for everyone except the break-glass accounts. Created off. */
+export function countryPolicyTemplate(locationId: string, breakGlass: readonly string[]): Record<string, unknown> {
+  return {
+    displayName: COUNTRY_POLICY_NAME,
+    state: 'disabled',
+    conditions: {
+      clientAppTypes: ['all'],
+      applications: allApps,
+      users: { includeUsers: ['All'], excludeUsers: [...new Set(breakGlass)] },
+      locations: { includeLocations: [locationId] },
+    },
+    grantControls: { operator: 'OR', builtInControls: ['block'] },
+  };
+}
+
 export type PolicyKey = keyof typeof POLICY_NAMES;
 
 type State = 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced';

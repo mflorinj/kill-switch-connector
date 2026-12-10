@@ -6,6 +6,7 @@ export {
   parseTime,
   scopeKey,
   MAX_SIGNATURES,
+  MAX_COUNTRY_BLOCK_MS,
   type Action,
   type Envelope,
   type Level,

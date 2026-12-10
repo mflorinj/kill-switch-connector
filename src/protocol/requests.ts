@@ -54,11 +54,11 @@ export function requestBytes(request: EnforcerRequest): Buffer {
   return Buffer.from(REQUEST_PREFIX + canonicalJson(request as unknown as Json), 'utf8');
 }
 
-/** scopeKey() back to a scope ("tenant", "user:<id>", "group:<id>"). */
+/** scopeKey() back to a scope ("tenant", "user:<id>", "group:<id>", "country:<code>"). */
 export function scopeFromKey(key: string): Scope | null {
   if (key === 'tenant') return { type: 'tenant' };
-  const m = /^(user|group):(.+)$/.exec(key);
-  return m ? { type: m[1] as 'user' | 'group', id: m[2] as string } : null;
+  const m = /^(user|group|country):(.+)$/.exec(key);
+  return m ? { type: m[1] as 'user' | 'group' | 'country', id: m[2] as string } : null;
 }
 
 /** The levels in force at `nowMs`, for a status report. Expired and level-0 entries are left out. */

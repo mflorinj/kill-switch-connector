@@ -88,6 +88,9 @@ param lockdownExcludeUserIds string = ''
 @minLength(36)
 param breakGlassUserIds string
 
+@description('Countries the organisation works from (ISO codes, comma-separated, e.g. DK,SE). Never blocked by a country block; empty: no country can be blocked (PROTOCOL.md §1.1).')
+param allowedCountries string = 'DK'
+
 @description('Controller public keys (base64url SPKI), comma-separated. Until the setup page enrolls them.')
 param controllerKeys string = ''
 
@@ -254,6 +257,7 @@ var appSettings = [
   { name: 'KS_DEFENDER_ISOLATE', value: defenderIsolate ? 'true' : 'false' }
   { name: 'KS_LOCKDOWN_EXCLUDE_USER_IDS', value: lockdownExcludeUserIds }
   { name: 'KS_BREAK_GLASS_USER_IDS', value: breakGlassUserIds }
+  { name: 'KS_ALLOWED_COUNTRIES', value: allowedCountries }
   { name: 'KS_CONTROLLER_KEYS', value: controllerKeys }
   { name: 'KS_STATE_ENDPOINT', value: storage.properties.primaryEndpoints.table }
   { name: 'KS_CONTROL_PLANE_URL', value: controlPlaneUrl }

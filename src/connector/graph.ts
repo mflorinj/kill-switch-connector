@@ -43,6 +43,8 @@ export interface PolicyInfo {
   state: PolicyState;
   /** Users excluded directly (lower-case object ids). */
   excludeUsers: string[];
+  /** Groups excluded (lower-case object ids). Absent when not read. */
+  excludeGroups?: string[];
 }
 
 export interface NamedObject {
@@ -174,15 +176,17 @@ export class GraphClient implements M365 {
     const b = (await res.json()) as {
       displayName?: unknown;
       state?: unknown;
-      conditions?: { users?: { excludeUsers?: unknown } };
+      conditions?: { users?: { excludeUsers?: unknown; excludeGroups?: unknown } };
     };
     if (!POLICY_STATES.includes(b.state as PolicyState)) throw new GraphError(0, 'bad_policy', 'policy has an unknown state');
     const ex = b.conditions?.users?.excludeUsers;
+    const exg = b.conditions?.users?.excludeGroups;
     return {
       id,
       displayName: typeof b.displayName === 'string' ? b.displayName : '',
       state: b.state as PolicyState,
       excludeUsers: Array.isArray(ex) ? ex.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase()) : [],
+      excludeGroups: Array.isArray(exg) ? exg.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase()) : [],
     };
   }
 

@@ -114,6 +114,7 @@ app.timer('cycle', {
       lockdownExcludeUserIds: settings.lockdownExcludeUserIds,
       breakGlassUserIds: settings.breakGlassUserIds,
       allowedCountries: settings.config.allowedCountries,
+      allowedOnly: settings.allowedOnly,
       store: r.store,
       source: r.source,
       m365: r.m365,

@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "4888353536033093152"
+      "templateHash": "7042952580578362163"
     }
   },
   "parameters": {
@@ -148,6 +148,13 @@
         "description": "Break-glass accounts' object ids, comma-separated. Required: every Kill-Switch policy excludes them."
       }
     },
+    "allowedCountries": {
+      "type": "string",
+      "defaultValue": "DK",
+      "metadata": {
+        "description": "Countries the organisation works from (ISO codes, comma-separated, e.g. DK,SE). Never blocked by a country block; empty: no country can be blocked (PROTOCOL.md §1.1)."
+      }
+    },
     "controllerKeys": {
       "type": "string",
       "defaultValue": "",
@@ -182,14 +189,14 @@
     },
     "installVersion": {
       "type": "string",
-      "defaultValue": "v0.3.1",
+      "defaultValue": "v0.4.0",
       "metadata": {
         "description": "Release to install (set by the release, e.g. v0.4.0). Empty: install with scripts/install.sh."
       }
     },
     "installSha256": {
       "type": "string",
-      "defaultValue": "4f5503007a5ac67192577e05ce7bce4b070e43b22b955af18d4809c737f8b4bd",
+      "defaultValue": "0df7020b2ec76e093312ef66c7b2b2dbe740ac67ca8b78477203e5e1cf9acf46",
       "metadata": {
         "description": "SHA-256 of that release's connector.zip (set by the release). The package is installed only if it matches."
       }
@@ -470,6 +477,10 @@
             {
               "name": "KS_BREAK_GLASS_USER_IDS",
               "value": "[parameters('breakGlassUserIds')]"
+            },
+            {
+              "name": "KS_ALLOWED_COUNTRIES",
+              "value": "[parameters('allowedCountries')]"
             },
             {
               "name": "KS_CONTROLLER_KEYS",

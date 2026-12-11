@@ -33,7 +33,8 @@ The protocol assumes the control plane **can be compromised**. Its guarantees ho
 | 3 | Lockdown | Everything closed except break-glass access |
 
 A **scope** is `{ "type": "tenant" }`, `{ "type": "group", "id": "<id>" }`,
-`{ "type": "user", "id": "<id>" }` or `{ "type": "country", "id": "<ISO code>" }` (§1.1). The effective level of a user is the highest level in force for
+`{ "type": "user", "id": "<id>" }`, `{ "type": "country", "id": "<ISO code>" }` (§1.1) or
+`{ "type": "travel", "id": "<user id>", "country": "<ISO code>" }` (§1.2). The effective level of a user is the highest level in force for
 the user, any group the user is in, and the tenant.
 
 A level may carry an `expiresAt`. An expired level counts as 0. Only tightening may set or extend an
@@ -55,12 +56,51 @@ user, a group or the tenant, and does not change anyone's effective level.
 - The connector enforces the country scopes in force with one Conditional Access named location and
   one policy that blocks sign-in from it for everyone except the break-glass accounts.
 
+### 1.2 Travel exceptions
+
+*Draft, 11 Dec 2026.* An organisation can allow sign-in only from the countries it works from. A
+**travel exception** opens one more country for one person, for a limited time:
+`{ "type": "travel", "id": "<user object id>", "country": "ES" }`.
+
+A travel exception **opens**, so it does not use `raise`/`release`. It has its own actions:
+
+- `grant` opens it: `level` 1, and an `expiresAt` at most 30 days after `issuedAt`. A travel exception
+  always ends by itself. A later `grant` with a later expiry extends it; one with an earlier expiry
+  is a no-op (ending sooner is a `revoke`).
+- `revoke` ends it early: `level` 0, `expiresAt` null.
+- `grant` and `revoke` are only for travel scopes, and travel scopes only take `grant` and `revoke`.
+
+Who may open, following rule 3 (opening takes two):
+
+| Command | Allowed when |
+|---|---|
+| `grant` | `R = 1` and (`C ≥ 1` or the country is on the enforcer's own list of pre-approved travel countries), or `C ≥ 2` |
+| `revoke` | `P = 1`, `R = 1` or `C ≥ 1` (ending early only tightens) |
+
+`R` is a valid signature by a **requester** key (§2): the system a person asks for a travel exception
+from (for example the organisation's workplace app). The requester signs only after the person
+confirmed the trip on their own device, so `R` stands for the person. The control plane never counts for a `grant`: a
+compromised control plane cannot open a country for anyone.
+
+What each party can do alone, if compromised:
+
+- **Control plane:** nothing. It cannot forge the requester's or a controller's signature.
+- **Requester:** only a country on the organisation's pre-approved list (empty by default), for one
+  person, for at most 30 days. Every grant is reported in the enforcer's status and the audit trail.
+- **One controller:** nothing; a controller and the person, or two controllers.
+
+The enforcer keeps its own list of pre-approved travel countries (the connector:
+`KS_TRAVEL_COUNTRIES`) and its own requester keys (`KS_REQUESTER_KEYS`), set by the organisation's
+administrator, never by the control plane. The connector reports travel exceptions in force; the
+Conditional Access policies that let the person sign in from the country follow in a later release.
+
 ## 2. Keys
 
 | Key | Algorithm | Lives in | Enforcer learns it |
 |---|---|---|---|
 | Control plane | ECDSA P-256, SHA-256 | Control plane's HSM | At install, pinned in the enforcer's configuration |
 | Controller | ECDSA P-256, SHA-256 | Controller's iPhone Secure Enclave | Enrolled in the enforcer, approved by the organisation's administrator |
+| Requester | ECDSA P-256, SHA-256 | The requesting system's HSM (for example a Key Vault) | Enrolled in the enforcer by the organisation's administrator (§1.2) |
 
 P-256 is used everywhere because the Secure Enclave supports only P-256. Signatures are DER-encoded
 and transported as base64url.
@@ -87,7 +127,8 @@ A key is identified by `kid` = base64url(SHA-256(SubjectPublicKeyInfo DER)), fir
 }
 ```
 
-- `action`: `raise` (to level 1–3) or `release` (to level 0–2). A `release` names the scope and the
+- `action`: `raise` (to level 1–3) or `release` (to level 0–2); `grant` and `revoke` for travel
+  exceptions only (§1.2). A `release` names the scope and the
   level it lowers **to**, and never carries an `expiresAt`: an opened level does not close again by
   itself.
 - `seq`: strictly increasing per enforcer, assigned by the control plane. The enforcer rejects a
@@ -125,8 +166,9 @@ no insignificant whitespace, UTF-8, `null` kept. Signatures are over the bytes
 A controller signs on the device after biometric unlock, over exactly the same bytes. The app shows
 the envelope's scope, level and reason in plain language before signing.
 
-One to six signatures. `kid`: 22 base64url characters. The enforcer decides a key's role from **its
-own** key lists, not from `role`: a `role` that does not match rejects the command.
+One to six signatures. `kid`: 22 base64url characters. `role`: `platform`, `controller` or
+`requester` (§1.2). The enforcer decides a key's role from **its own** key lists, not from `role`: a
+`role` that does not match rejects the command.
 
 ## 5. Enforcer rules
 
@@ -145,6 +187,7 @@ For each command the enforcer:
 | `raise` to level ≤ `platformMaxLevel` | `P = 1` or `C ≥ 1` |
 | `raise` above `platformMaxLevel` | `C ≥ 1` (or `C ≥ 2` for tenant-wide level 3, if the organisation requires it) |
 | `release` (any lowering, including a shorter expiry) | `C ≥ 2` |
+| `grant`, `revoke` (travel exceptions) | §1.2 |
 
 5. A `raise` tightens when its level is higher than the level in force, or the same level with a
    later expiry or no expiry over an expiring one. An expired level counts as 0. A `raise` that does

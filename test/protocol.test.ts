@@ -89,3 +89,100 @@ test('platformMaxLevel is the enforcer’s own setting, not the command’s', ()
 test('fingerprint (PROTOCOL.md §9.3) of the platform test key', () => {
   assert.equal(fingerprintOf(publicKeyFrom(vectors.keys.platform.publicKeySpki)), 'NZNK-M5IL-ACUE');
 });
+
+// §1.2 Travel exceptions: who may open one, for how long, and how it ends.
+{
+  const { generateKeyPairSync, randomBytes } = await import('node:crypto');
+  const kp = () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const [ctl1, ctl2, req, plat] = [kp(), kp(), kp(), kp()];
+  const kid = (k: ReturnType<typeof kp>) => kidOf(k.publicKey);
+  const OID = '11111111-2222-3333-4444-555555555555';
+  const NOW = Date.parse('2026-12-11T12:00:00.000Z');
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const DAY = 24 * 3600_000;
+  const cfg: EnforcerConfig = {
+    tenant: 'org_1',
+    enforcer: 'enf_1',
+    platformKeys: new Map([[kid(plat), plat.publicKey]]),
+    controllerKeys: new Map([[kid(ctl1), ctl1.publicKey], [kid(ctl2), ctl2.publicKey]]),
+    platformMaxLevel: 1 as Level,
+    requireTwoForTenantLockdown: true,
+    allowedCountries: new Set(['DK']),
+    requesterKeys: new Map([[kid(req), req.publicKey]]),
+    travelCountries: new Set(['SE']),
+  };
+  let seq = 0;
+  const cmd = (o: { action?: string; country?: string; level?: number; days?: number | null; scope?: unknown }, signers: Array<[ReturnType<typeof kp>, string]>) => {
+    const envelope = {
+      v: 1, id: `cmd_${++seq}`, tenant: 'org_1', enforcer: 'enf_1', seq, action: o.action ?? 'grant',
+      scope: o.scope ?? { type: 'travel', id: OID, country: o.country ?? 'ES' },
+      level: o.level ?? ((o.action ?? 'grant') === 'grant' ? 1 : 0),
+      expiresAt: o.days === null ? null : iso(NOW + (o.days ?? 7) * DAY),
+      reason: 'travel', issuedAt: iso(NOW), notAfter: iso(NOW + 60_000), nonce: randomBytes(16).toString('base64url'),
+    };
+    const bytes = signingBytes(envelope as unknown as Json);
+    return { envelope, signatures: signers.map(([k, role]) => ({ kid: kid(k), role, sig: signBytes(k.privateKey, bytes) })) };
+  };
+  const empty: EnforcerState = { lastSeq: 0, levels: {} };
+  const run = (c: unknown, st: EnforcerState = empty) => decide(cfg, st, c, NOW);
+  const KEY = `travel:${OID}:ES`;
+
+  test('travel: the person (requester) and a controller open one country for one person', () => {
+    const d = run(cmd({}, [[req, 'requester'], [ctl1, 'controller']]));
+    assert.equal(d.decision, 'applied');
+    assert.deepEqual(d.state.levels[KEY], { level: 1, expiresAt: iso(NOW + 7 * DAY) });
+  });
+
+  test('travel: a pre-approved country needs only the requester', () => {
+    assert.equal(run(cmd({ country: 'SE' }, [[req, 'requester']])).decision, 'applied');
+    const d = run(cmd({ country: 'ES' }, [[req, 'requester']]));
+    assert.equal(d.decision === 'rejected' && d.code, 'not_authorized', 'any other country also needs a controller');
+  });
+
+  test('travel: the control plane never opens one, alone or with the requester; one controller alone neither', () => {
+    for (const signers of [[[plat, 'platform']], [[plat, 'platform'], [req, 'requester']], [[ctl1, 'controller']]] as Array<Array<[ReturnType<typeof kp>, string]>>) {
+      const d = run(cmd({}, signers));
+      assert.equal(d.decision === 'rejected' && d.code, 'not_authorized');
+    }
+    assert.equal(run(cmd({}, [[ctl1, 'controller'], [ctl2, 'controller']])).decision, 'applied', 'two controllers may open, as always');
+  });
+
+  test('travel: at most 30 days, always with an end, and only grant/revoke on a travel scope', () => {
+    assert.equal(run(cmd({ days: 31 }, [[req, 'requester'], [ctl1, 'controller']])).decision === 'rejected', true);
+    assert.equal(run(cmd({ days: 30 }, [[req, 'requester'], [ctl1, 'controller']])).decision, 'applied');
+    const noEnd = run(cmd({ days: null }, [[req, 'requester'], [ctl1, 'controller']]));
+    assert.equal(noEnd.decision === 'rejected' && noEnd.code, 'bad_envelope');
+    const raise = run(cmd({ action: 'raise', level: 1 }, [[ctl1, 'controller']]));
+    assert.equal(raise.decision === 'rejected' && raise.code, 'bad_envelope', 'raise is not for travel');
+    const grantUser = run(cmd({ scope: { type: 'user', id: OID } }, [[req, 'requester'], [ctl1, 'controller']]));
+    assert.equal(grantUser.decision === 'rejected' && grantUser.code, 'bad_envelope', 'grant is only for travel');
+  });
+
+  test('travel: a requester key cannot pose as a controller, and an unknown requester is refused', () => {
+    const d = run(cmd({}, [[req, 'controller'], [ctl1, 'controller']]));
+    assert.equal(d.decision === 'rejected' && d.code, 'role_mismatch');
+    const none = decide({ ...cfg, requesterKeys: undefined }, empty, cmd({}, [[req, 'requester'], [ctl1, 'controller']]), NOW);
+    assert.equal(none.decision === 'rejected' && none.code, 'unknown_key');
+  });
+
+  test('travel: ending early takes any one known signer, and a shorter grant changes nothing', () => {
+    const open = run(cmd({ days: 7 }, [[req, 'requester'], [ctl1, 'controller']]));
+    for (const signer of [[plat, 'platform'], [req, 'requester'], [ctl1, 'controller']] as Array<[ReturnType<typeof kp>, string]>) {
+      const d = run(cmd({ action: 'revoke', days: null }, [signer]), open.state);
+      assert.equal(d.decision, 'applied');
+      assert.equal(d.state.levels[KEY], undefined);
+    }
+    const shorter = run(cmd({ days: 3 }, [[req, 'requester'], [ctl1, 'controller']]), open.state);
+    assert.equal(shorter.decision, 'noop');
+    const longer = run(cmd({ days: 10 }, [[req, 'requester'], [ctl1, 'controller']]), open.state);
+    assert.equal(longer.decision, 'applied');
+  });
+
+  test('travel: the status report carries the travel scope back', async () => {
+    const { levelsInForce, scopeKey } = await import('../src/protocol/index.ts');
+    const open = run(cmd({}, [[req, 'requester'], [ctl1, 'controller']]));
+    const rep = levelsInForce(open.state, NOW);
+    assert.deepEqual(rep, [{ scope: { type: 'travel', id: OID, country: 'ES' }, level: 1, expiresAt: iso(NOW + 7 * DAY) }]);
+    assert.equal(scopeKey(rep[0]!.scope), KEY);
+  });
+}

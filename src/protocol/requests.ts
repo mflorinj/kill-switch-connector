@@ -54,9 +54,11 @@ export function requestBytes(request: EnforcerRequest): Buffer {
   return Buffer.from(REQUEST_PREFIX + canonicalJson(request as unknown as Json), 'utf8');
 }
 
-/** scopeKey() back to a scope ("tenant", "user:<id>", "group:<id>", "country:<code>"). */
+/** scopeKey() back to a scope ("tenant", "user:<id>", "group:<id>", "country:<code>", "travel:<id>:<code>"). */
 export function scopeFromKey(key: string): Scope | null {
   if (key === 'tenant') return { type: 'tenant' };
+  const t = /^travel:(.+):([A-Z]{2})$/.exec(key);
+  if (t) return { type: 'travel', id: t[1] as string, country: t[2] as string };
   const m = /^(user|group|country):(.+)$/.exec(key);
   return m ? { type: m[1] as 'user' | 'group' | 'country', id: m[2] as string } : null;
 }

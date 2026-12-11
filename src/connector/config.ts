@@ -11,6 +11,11 @@
  * KS_REQUIRE_TWO_FOR_LOCKDOWN      true (default) | false
  * KS_CONTROLLER_KEYS               controller public keys, base64url SPKI, comma-separated.
  *                                  Interim until the setup page (§9.5) enrolls controllers.
+ * KS_REQUESTER_KEYS                public keys of the system people ask for a travel exception from
+ *                                  (a workplace app), base64url SPKI, comma-separated (PROTOCOL.md §1.2).
+ *                                  Without it no travel exception is granted without two controllers
+ * KS_TRAVEL_COUNTRIES              travel countries approved in advance (ISO codes, comma-separated):
+ *                                  a travel exception to one of them needs no controller. Empty by default
  * KS_SETUP                         create (default) | off. Find the Kill-Switch groups and policies by
  *                                  name, and create what is missing (setup.ts, templates.ts)
  * KS_LEVEL1_GROUP_ID, KS_LEVEL2_GROUP_ID
@@ -104,6 +109,11 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
   const controllerKeys = keyMap(controllers, 'KS_CONTROLLER_KEYS');
   const pk = keyMap(platformKeys, 'platform key');
   for (const kid of controllerKeys.keys()) if (pk.has(kid)) throw new Error('a controller key cannot be a platform key');
+  const requesters = (env.KS_REQUESTER_KEYS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const requesterKeys = keyMap(requesters, 'KS_REQUESTER_KEYS');
+  for (const kid of requesterKeys.keys()) {
+    if (pk.has(kid) || controllerKeys.has(kid)) throw new Error('a requester key cannot be a platform or controller key');
+  }
 
   const group = (name: string): string | undefined => {
     const v = env[name]?.trim();
@@ -138,6 +148,8 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
 
   const allowedCountries = (env.KS_ALLOWED_COUNTRIES ?? '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
   for (const c of allowedCountries) if (!/^[A-Z]{2}$/.test(c)) throw new Error('KS_ALLOWED_COUNTRIES: two-letter country codes, comma-separated');
+  const travelCountries = (env.KS_TRAVEL_COUNTRIES ?? '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+  for (const c of travelCountries) if (!/^[A-Z]{2}$/.test(c)) throw new Error('KS_TRAVEL_COUNTRIES: two-letter country codes, comma-separated');
 
   const controlPlaneUrl = env.KS_CONTROL_PLANE_URL?.trim() || undefined;
   const enforcerKeyUrl = env.KS_ENFORCER_KEY?.trim() || undefined;
@@ -152,6 +164,8 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
       platformMaxLevel: Number(maxRaw) as Level,
       requireTwoForTenantLockdown: twoRaw === 'true',
       allowedCountries: new Set(allowedCountries),
+      requesterKeys,
+      travelCountries: new Set(travelCountries),
     },
     mode: modeRaw,
     setup: setupRaw,

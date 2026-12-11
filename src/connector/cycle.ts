@@ -344,6 +344,10 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
         : `note: country block not enforced, KS_ALLOWED_COUNTRIES is not set: ${refused.join(',')}`,
     );
   }
+  // Travel exceptions (PROTOCOL.md §1.2) are kept and reported, not yet enforced in Microsoft 365.
+  for (const [key, s] of Object.entries(state.levels)) {
+    if (key.startsWith('travel:') && levelInForce(s, now()) > 0) report.errors.push(`not enforced yet: ${key}`);
+  }
   const countryChange = blockCountries.length > 0 || Boolean(state.countries?.on);
   const wouldChange =
     countryChange ||

@@ -6,8 +6,14 @@
 import type { Json } from './canonical.ts';
 
 export type Level = 0 | 1 | 2 | 3;
-export type Scope = { type: 'tenant' } | { type: 'group'; id: string } | { type: 'user'; id: string } | { type: 'country'; id: string };
-export type Action = 'raise' | 'release';
+export type Scope =
+  | { type: 'tenant' }
+  | { type: 'group'; id: string }
+  | { type: 'user'; id: string }
+  | { type: 'country'; id: string }
+  | { type: 'travel'; id: string; country: string };
+/** raise/release close and open levels (§1); grant/revoke open and close a travel exception (§1.2). */
+export type Action = 'raise' | 'release' | 'grant' | 'revoke';
 
 export interface Envelope {
   v: 1;
@@ -25,7 +31,7 @@ export interface Envelope {
   nonce: string;
 }
 
-export type Role = 'platform' | 'controller';
+export type Role = 'platform' | 'controller' | 'requester';
 export interface Signature {
   kid: string;
   role: Role;
@@ -45,6 +51,8 @@ const SCOPE_ID = /^[A-Za-z0-9._@-]{1,128}$/;
 const COUNTRY = /^[A-Z]{2}$/;
 /** A country block always ends by itself, at most this long after it was issued. */
 export const MAX_COUNTRY_BLOCK_MS = 7 * 24 * 60 * 60_000;
+/** A travel exception always ends by itself, at most this long after it was issued (§1.2). */
+export const MAX_TRAVEL_MS = 30 * 24 * 60 * 60_000;
 const REASON = /^[a-z0-9_]{1,40}$/;
 const NONCE = /^[A-Za-z0-9_-]{22}$/;
 const KID = /^[A-Za-z0-9_-]{22}$/;
@@ -81,6 +89,17 @@ function parseScope(v: unknown): Scope | null {
   if (v.type === 'country' && exactKeys(v, ['id', 'type']) && typeof v.id === 'string' && COUNTRY.test(v.id)) {
     return { type: 'country', id: v.id };
   }
+  // A travel exception (§1.2): one user, one country.
+  if (
+    v.type === 'travel' &&
+    exactKeys(v, ['country', 'id', 'type']) &&
+    typeof v.id === 'string' &&
+    SCOPE_ID.test(v.id) &&
+    typeof v.country === 'string' &&
+    COUNTRY.test(v.country)
+  ) {
+    return { type: 'travel', id: v.id, country: v.country };
+  }
   return null;
 }
 
@@ -90,19 +109,27 @@ export function parseEnvelope(v: unknown): Envelope | null {
   if (v.v !== 1) return null;
   for (const k of ['id', 'tenant', 'enforcer'] as const) if (typeof v[k] !== 'string' || !ID.test(v[k] as string)) return null;
   if (typeof v.seq !== 'number' || !Number.isSafeInteger(v.seq) || v.seq < 1) return null;
-  if (v.action !== 'raise' && v.action !== 'release') return null;
+  if (v.action !== 'raise' && v.action !== 'release' && v.action !== 'grant' && v.action !== 'revoke') return null;
   const scope = parseScope(v.scope);
   if (!scope) return null;
   if (typeof v.level !== 'number' || !Number.isInteger(v.level)) return null;
-  // raise to 1–3; release (lower) to 0–2.
-  if (v.action === 'raise' ? v.level < 1 || v.level > 3 : v.level < 0 || v.level > 2) return null;
+  // grant/revoke are for travel exceptions only, and travel exceptions only take grant/revoke (§1.2):
+  // granted is level 1 for a limited time, revoked is level 0.
+  const travelAction = v.action === 'grant' || v.action === 'revoke';
+  if (travelAction !== (scope.type === 'travel')) return null;
+  if (travelAction) {
+    if (v.action === 'grant' ? v.level !== 1 : v.level !== 0) return null;
+  } else if (v.action === 'raise' ? v.level < 1 || v.level > 3 : v.level < 0 || v.level > 2) {
+    // raise to 1–3; release (lower) to 0–2.
+    return null;
+  }
   if (typeof v.reason !== 'string' || !REASON.test(v.reason)) return null;
   if (typeof v.nonce !== 'string' || !NONCE.test(v.nonce)) return null;
   const issued = parseTime(v.issuedAt);
   const notAfter = parseTime(v.notAfter);
   if (issued === null || notAfter === null) return null;
   if (v.expiresAt !== null) {
-    if (v.action === 'release') return null; // an opened level never expires back to closed
+    if (v.action === 'release' || v.action === 'revoke') return null; // an opened level never expires back to closed
     const exp = parseTime(v.expiresAt);
     if (exp === null || exp <= issued) return null;
   }
@@ -113,6 +140,11 @@ export function parseEnvelope(v: unknown): Envelope | null {
       const exp = parseTime(v.expiresAt);
       if (exp === null || exp - issued > MAX_COUNTRY_BLOCK_MS) return null;
     }
+  }
+  // A travel exception always ends by itself, at most 30 days after it was issued.
+  if (v.action === 'grant') {
+    const exp = parseTime(v.expiresAt);
+    if (exp === null || exp - issued > MAX_TRAVEL_MS) return null;
   }
   return {
     v: 1,
@@ -139,7 +171,7 @@ export function parseSignedCommand(v: unknown): { envelope: unknown; signatures:
   for (const s of v.signatures) {
     if (!isObject(s) || !exactKeys(s, ['kid', 'role', 'sig'])) return null;
     if (typeof s.kid !== 'string' || !KID.test(s.kid)) return null;
-    if (s.role !== 'platform' && s.role !== 'controller') return null;
+    if (s.role !== 'platform' && s.role !== 'controller' && s.role !== 'requester') return null;
     if (typeof s.sig !== 'string' || !SIG.test(s.sig)) return null;
     signatures.push({ kid: s.kid, role: s.role, sig: s.sig });
   }
@@ -147,7 +179,9 @@ export function parseSignedCommand(v: unknown): { envelope: unknown; signatures:
 }
 
 export function scopeKey(scope: Scope): string {
-  return scope.type === 'tenant' ? 'tenant' : `${scope.type}:${scope.id}`;
+  if (scope.type === 'tenant') return 'tenant';
+  if (scope.type === 'travel') return `travel:${scope.id}:${scope.country}`;
+  return `${scope.type}:${scope.id}`;
 }
 
 export function envelopeJson(e: Envelope): Json {

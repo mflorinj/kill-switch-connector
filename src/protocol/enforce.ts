@@ -29,6 +29,18 @@ export interface EnforcerConfig {
    * rejected (`protected_scope`), whoever signed it. Absent or empty: no country may be blocked.
    */
   allowedCountries?: ReadonlySet<string>;
+  /**
+   * Requester keys (§1.2): the system people ask for a travel exception from (a workplace app), which signs
+   * only after the person confirmed on their own device. Enrolled by the organisation's
+   * administrator, like controller keys. kid → key. Absent: no travel exception can be granted
+   * without two controllers.
+   */
+  requesterKeys?: Map<string, KeyObject>;
+  /**
+   * Travel countries the organisation approves in advance (ISO codes): a travel exception to one of
+   * them needs the requester alone; any other country also needs a controller.
+   */
+  travelCountries?: ReadonlySet<string>;
 }
 
 export interface ScopeState {
@@ -58,7 +70,7 @@ export type RejectCode =
   | 'protected_scope';
 
 export type Decision =
-  | { decision: 'applied' | 'noop'; state: EnforcerState; platform: boolean; controllers: string[] }
+  | { decision: 'applied' | 'noop'; state: EnforcerState; platform: boolean; controllers: string[]; requester?: boolean }
   | { decision: 'rejected'; code: RejectCode; state: EnforcerState };
 
 /** The level a scope still holds at `nowMs` (an expired level is 0). */
@@ -99,21 +111,31 @@ export function decide(config: EnforcerConfig, state: EnforcerState, command: un
   // 2. Every signature, against the enforcer's own keys. One bad signature rejects the command.
   const bytes = signingBytes(envelopeJson(e));
   let platform = false;
+  let requester = false;
   const controllers = new Set<string>();
   for (const s of signed.signatures) {
     const pk = config.platformKeys.get(s.kid);
     const ck = config.controllerKeys.get(s.kid);
-    const key = pk ?? ck;
+    const rk = config.requesterKeys?.get(s.kid);
+    const key = pk ?? ck ?? rk;
     if (!key) return reject('unknown_key', state);
-    if ((pk && s.role !== 'platform') || (ck && s.role !== 'controller')) return reject('role_mismatch', state);
+    if ((pk && s.role !== 'platform') || (ck && s.role !== 'controller') || (rk && s.role !== 'requester')) return reject('role_mismatch', state);
     if (!verifyBytes(key, bytes, s.sig)) return reject('bad_signature', state);
     if (pk) platform = true;
-    else controllers.add(s.kid);
+    else if (ck) controllers.add(s.kid);
+    else requester = true;
   }
 
   // 3–4. Who may do what.
   const c = controllers.size;
-  if (e.action === 'raise') {
+  if (e.scope.type === 'travel') {
+    // §1.2: opening takes two — the person (through the requester) and a controller, or the
+    // organisation's own list of travel countries; or two controllers. The control plane never
+    // counts. Ending a travel exception early only tightens: any one known signer.
+    const preApproved = config.travelCountries?.has(e.scope.country) ?? false;
+    const allowed = e.action === 'grant' ? (requester && (c >= 1 || preApproved)) || c >= 2 : platform || requester || c >= 1;
+    if (!allowed) return reject('not_authorized', state);
+  } else if (e.action === 'raise') {
     const needsTwo = e.scope.type === 'tenant' && e.level === 3 && config.requireTwoForTenantLockdown;
     const allowed = needsTwo ? c >= 2 : e.level <= config.platformMaxLevel ? platform || c >= 1 : c >= 1;
     if (!allowed) return reject('not_authorized', state);
@@ -131,7 +153,19 @@ export function decide(config: EnforcerConfig, state: EnforcerState, command: un
   const prev = state.levels[key];
   const levels = { ...state.levels };
   let changed = false;
-  if (e.action === 'raise') {
+  if (e.action === 'grant') {
+    // A new travel exception, or the same one for longer. Never a shorter one: that is a revoke.
+    const old = levelInForce(prev, nowMs) ? (parseTime(prev?.expiresAt) ?? 0) : 0;
+    if ((parseTime(e.expiresAt) ?? 0) > old) {
+      levels[key] = { level: 1, expiresAt: e.expiresAt };
+      changed = true;
+    }
+  } else if (e.action === 'revoke') {
+    if (prev) {
+      delete levels[key];
+      changed = levelInForce(prev, nowMs) > 0;
+    }
+  } else if (e.action === 'raise') {
     const next: ScopeState = { level: e.level, expiresAt: e.expiresAt };
     if (tightens(prev, next, nowMs)) {
       levels[key] = next;
@@ -143,5 +177,5 @@ export function decide(config: EnforcerConfig, state: EnforcerState, command: un
     changed = true;
   }
   const next: EnforcerState = { lastSeq: e.seq, levels: changed ? levels : state.levels };
-  return { decision: changed ? 'applied' : 'noop', state: next, platform, controllers: [...controllers].sort() };
+  return { decision: changed ? 'applied' : 'noop', state: next, platform, controllers: [...controllers].sort(), ...(requester ? { requester } : {}) };
 }

@@ -91,8 +91,15 @@ What each party can do alone, if compromised:
 
 The enforcer keeps its own list of pre-approved travel countries (the connector:
 `KS_TRAVEL_COUNTRIES`) and its own requester keys (`KS_REQUESTER_KEYS`), set by the organisation's
-administrator, never by the control plane. The connector reports travel exceptions in force; the
-Conditional Access policies that let the person sign in from the country follow in a later release.
+administrator, never by the control plane.
+
+The connector (with `KS_ALLOWED_ONLY` report-only or on) keeps one policy that blocks sign-in from
+outside the allowed countries for everyone except the break-glass accounts and a travellers group.
+People travelling to the same countries share a travel group and a policy that blocks sign-in
+outside the allowed countries plus theirs. A person joins the travellers group only once they are
+seen in their travel group, and leaves the travel group only once they are seen out of the
+travellers group, so they are never outside both policies. A country block (§1.1) still applies to a
+traveller.
 
 ## 2. Keys
 

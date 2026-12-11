@@ -76,6 +76,9 @@ Every 30 seconds ([src/connector/cycle.ts](src/connector/cycle.ts)):
   policy's conditions. For country blocks ([PROTOCOL.md §1.1](PROTOCOL.md)) it keeps one named
   location, "Kill-Switch blocked countries", and sets its list of countries while a block is in
   force. Countries in `KS_ALLOWED_COUNTRIES` are never blocked.
+  With `KS_ALLOWED_ONLY` ([PROTOCOL.md §1.2](PROTOCOL.md)) it keeps "Kill-Switch allowed countries
+  only" (sign-in only from `KS_ALLOWED_COUNTRIES`), the group "Kill-Switch travellers", and one travel
+  group, named location and policy per set of travel countries ("Kill-Switch travel ES").
 
 Every Graph request the connector can make is in [src/connector/graph.ts](src/connector/graph.ts).
 

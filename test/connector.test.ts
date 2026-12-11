@@ -89,13 +89,17 @@ class FakeM365 implements M365 {
   policies = new Map<string, PolicyInfo>([
     [POLICY, { id: POLICY, displayName: 'Kill-Switch Level 1 (organisation)', state: 'enabledForReportingButNotEnforced', excludeUsers: [GLASS] }],
   ]);
+  other = new Map<string, Set<string>>();
   private set(g: string): Set<string> {
-    return g === GROUP2 ? this.members2 : this.members;
+    if (g === GROUP2) return this.members2;
+    if (g === GROUP) return this.members;
+    if (!this.other.has(g)) this.other.set(g, new Set());
+    return this.other.get(g) as Set<string>;
   }
   async getPolicy(id: string): Promise<PolicyInfo> {
     const p = this.policies.get(id);
     if (!p) throw new Error('no such policy');
-    return { ...p, excludeUsers: [...p.excludeUsers] };
+    return { ...p, excludeUsers: [...p.excludeUsers], ...(p.excludeGroups ? { excludeGroups: [...p.excludeGroups] } : {}) };
   }
   async setPolicyState(id: string, state: PolicyState): Promise<void> {
     if (this.failEnable && state === 'enabled') throw new Error('graph down');
@@ -108,11 +112,11 @@ class FakeM365 implements M365 {
   }
   async addGroupMember(g: string, u: string): Promise<void> {
     if (this.failAdd) throw new Error('graph down');
-    this.calls.push(g === GROUP2 ? `add2 ${u}` : `add ${u}`);
+    this.calls.push(g === GROUP2 ? `add2 ${u}` : g === GROUP ? `add ${u}` : `add ${g} ${u}`);
     this.set(g).add(u);
   }
   async removeGroupMember(g: string, u: string): Promise<void> {
-    this.calls.push(g === GROUP2 ? `remove2 ${u}` : `remove ${u}`);
+    this.calls.push(g === GROUP2 ? `remove2 ${u}` : g === GROUP ? `remove ${u}` : `remove ${g} ${u}`);
     this.set(g).delete(u);
   }
   async revokeSessions(u: string): Promise<void> {
@@ -125,7 +129,7 @@ class FakeM365 implements M365 {
     return [...this.policies.values()].filter((p) => p.displayName === name).map((p) => ({ id: p.id, displayName: p.displayName }));
   }
   async createGroup(name: string): Promise<string> {
-    const id = name.endsWith('2') ? GROUP2 : GROUP;
+    const id = name === 'Kill-Switch Level 2' ? GROUP2 : name === 'Kill-Switch Level 1' ? GROUP : `ee000000-0000-4000-8000-${String(this.groups.length + 1).padStart(12, '0')}`;
     this.groups.push({ id, displayName: name });
     this.calls.push(`create group ${name}`);
     return id;
@@ -133,8 +137,8 @@ class FakeM365 implements M365 {
   async createPolicy(body: Record<string, unknown>): Promise<string> {
     const id = `cc000000-0000-4000-8000-${String(this.created.length + 1).padStart(12, '0')}`;
     this.created.push(body);
-    const users = (body.conditions as { users: { excludeUsers: string[] } }).users;
-    this.policies.set(id, { id, displayName: String(body.displayName), state: body.state as PolicyState, excludeUsers: [...users.excludeUsers] });
+    const users = (body.conditions as { users: { excludeUsers: string[]; excludeGroups?: string[] } }).users;
+    this.policies.set(id, { id, displayName: String(body.displayName), state: body.state as PolicyState, excludeUsers: [...users.excludeUsers], excludeGroups: [...(users.excludeGroups ?? [])] });
     this.calls.push(`create policy ${String(body.displayName)} ${String(body.state)}`);
     return id;
   }
@@ -180,7 +184,7 @@ class Queue implements CommandSource {
   }
 }
 
-function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config(), extra: { allowedCountries?: ReadonlySet<string>; setup?: 'create' | 'off' } = {}) {
+function setup(mode: 'enforce' | 'report-only' = 'enforce', cfg = config(), extra: { allowedCountries?: ReadonlySet<string>; setup?: 'create' | 'off'; allowedOnly?: 'off' | 'report-only' | 'on' } = {}) {
   const store = new MemoryStateStore();
   const m365 = new FakeM365();
   const source = new Queue();
@@ -992,4 +996,107 @@ test('country block: report-only changes nothing and says what it would do', asy
   await run();
   assert.equal(m365.locations.size, 0);
   assert.ok(store.audit.some((a) => a.detail?.includes('countries=CN')));
+});
+
+// ---- Allowed countries only and travel exceptions (PROTOCOL.md §1.2, travel.ts) ----
+
+const requester = keypair();
+function travelCommand(o: { action?: 'grant' | 'revoke'; user?: string; country: string; days?: number; now?: number }, signers: { kp: { privateKey: KeyObject; publicKey: KeyObject }; role: string }[]) {
+  const now = o.now ?? T0;
+  const grant = (o.action ?? 'grant') === 'grant';
+  const envelope = {
+    v: 1, id: `cmd_${++seq}`, tenant: 't1', enforcer: 'e1', seq, action: o.action ?? 'grant',
+    scope: { type: 'travel', id: o.user ?? ALICE, country: o.country },
+    level: grant ? 1 : 0,
+    expiresAt: grant ? new Date(now + (o.days ?? 7) * 24 * 3600_000).toISOString() : null,
+    reason: 'travel', issuedAt: new Date(now).toISOString(), notAfter: new Date(now + 60_000).toISOString(), nonce: randomBytes(16).toString('base64url'),
+  };
+  const bytes = signingBytes(envelope as Json);
+  return { envelope, signatures: signers.map((s) => ({ kid: kidOf(s.kp.publicKey), role: s.role, sig: signBytes(s.kp.privateKey, bytes) })) };
+}
+const travelConfig = () => config({ allowedCountries: DK, requesterKeys: new Map([[kidOf(requester.publicKey), requester.publicKey]]) });
+const byName = (m: FakeM365, name: string) => [...m.policies.values()].find((p) => p.displayName === name);
+const groupId = (m: FakeM365, name: string) => m.groups.find((g) => g.displayName === name)?.id as string;
+
+test('allowed countries only: the base policy blocks everywhere but DK, excludes break-glass and travellers, and is switched on', async () => {
+  const { m365, run, store } = setup('enforce', travelConfig(), { allowedCountries: DK, setup: 'create', allowedOnly: 'on' });
+  const r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  const base = byName(m365, 'Kill-Switch allowed countries only');
+  assert.equal(base?.state, 'enabled');
+  assert.deepEqual(base?.excludeUsers, [GLASS]);
+  assert.deepEqual(base?.excludeGroups, [groupId(m365, 'Kill-Switch travellers')]);
+  const loc = [...m365.locations.values()].find((l) => l.displayName === 'Kill-Switch allowed countries');
+  assert.deepEqual(loc?.countries, ['DK']);
+  assert.deepEqual(stored(store).travel.on, { previous: 'disabled', at: new Date(T0).toISOString() }, 'remembers it switched the policy on');
+});
+
+test('allowed countries only in report-only: the base policy is report-only, and off restores what the connector changed', async () => {
+  const cfg = travelConfig();
+  const a = setup('enforce', cfg, { allowedCountries: DK, setup: 'create', allowedOnly: 'report-only' });
+  await a.run();
+  const base = byName(a.m365, 'Kill-Switch allowed countries only');
+  assert.equal(base?.state, 'enabledForReportingButNotEnforced');
+  // Switched off in the settings: back to how it was before the connector changed it.
+  const r = await runCycleWith(a, { allowedOnly: 'off' });
+  assert.equal(base?.state, 'disabled');
+  assert.ok(r.done.travel?.includes('allowed-only disabled'));
+});
+
+async function runCycleWith(s: ReturnType<typeof setup>, over: { allowedOnly: 'off' | 'report-only' | 'on' }) {
+  const { runCycle: rc } = await import('../src/connector/index.ts');
+  return rc({ config: travelConfig(), mode: 'enforce', level1GroupId: GROUP, tenantLevel1PolicyIds: [POLICY], breakGlassUserIds: [GLASS], store: s.store, source: s.source, m365: s.m365, now: () => T0, allowedCountries: DK, setup: 'create', ...over });
+}
+
+test('travel: ES for Alice — travel group first, out of the base policy a cycle later, home in the safe order', async () => {
+  const { m365, run, source, setNow } = setup('enforce', travelConfig(), { allowedCountries: DK, setup: 'create', allowedOnly: 'on' });
+  source.items.push(travelCommand({ country: 'ES' }, [{ kp: requester, role: 'requester' }, { kp: c1, role: 'controller' }]));
+  const r1 = await run();
+  assert.deepEqual(r1.decisions.map((d) => d.decision), ['applied']);
+  assert.equal(r1.ok, true, r1.errors.join('; '));
+  const travellers = groupId(m365, 'Kill-Switch travellers');
+  const es = groupId(m365, 'Kill-Switch travel ES');
+  const esPolicy = byName(m365, 'Kill-Switch travel ES');
+  assert.equal(esPolicy?.state, 'enabled');
+  assert.deepEqual(esPolicy?.excludeUsers, [GLASS]);
+  assert.deepEqual([...m365.locations.values()].find((l) => l.displayName === 'Kill-Switch travel ES')?.countries, ['DK', 'ES']);
+  assert.ok(m365.other.get(es)?.has(ALICE), 'in the travel group');
+  assert.ok(!m365.other.get(travellers)?.has(ALICE), 'not yet out of the base policy');
+
+  await run();
+  assert.ok(m365.other.get(travellers)?.has(ALICE), 'a cycle later: out of the base policy');
+
+  // The trip ends by itself after 7 days: back under the base policy first, out of the travel group next.
+  setNow(T0 + 8 * 24 * 3600_000);
+  await run();
+  assert.ok(!m365.other.get(travellers)?.has(ALICE));
+  assert.ok(m365.other.get(es)?.has(ALICE), 'still in the travel group this cycle');
+  await run();
+  assert.ok(!m365.other.get(es)?.has(ALICE), 'and out of it the cycle after');
+});
+
+test('travel: two countries share one set; a break-glass account is never put in a group; off only notes', async () => {
+  const { m365, run, source } = setup('enforce', travelConfig(), { allowedCountries: DK, setup: 'create', allowedOnly: 'on' });
+  source.items.push(travelCommand({ country: 'ES' }, [{ kp: requester, role: 'requester' }, { kp: c1, role: 'controller' }]));
+  source.items.push(travelCommand({ country: 'FR' }, [{ kp: requester, role: 'requester' }, { kp: c1, role: 'controller' }]));
+  source.items.push(travelCommand({ country: 'ES', user: GLASS }, [{ kp: requester, role: 'requester' }, { kp: c1, role: 'controller' }]));
+  const r = await run();
+  assert.ok(byName(m365, 'Kill-Switch travel ES-FR'), 'one set for ES and FR');
+  assert.equal(byName(m365, 'Kill-Switch travel ES'), undefined);
+  assert.ok(r.errors.some((e) => e.includes('break-glass accounts ignored')));
+  for (const members of m365.other.values()) assert.ok(!members.has(GLASS));
+
+  const off = setup('enforce', travelConfig(), { allowedCountries: DK, setup: 'create' });
+  off.source.items.push(travelCommand({ country: 'ES' }, [{ kp: requester, role: 'requester' }, { kp: c1, role: 'controller' }]));
+  const r2 = await off.run();
+  assert.ok(r2.errors.includes('note: travel exceptions not enforced, KS_ALLOWED_ONLY is off'));
+  assert.equal(off.m365.locations.size, 0);
+});
+
+test('allowed countries only: settings need the countries and break-glass accounts', () => {
+  const base = { KS_TENANT: 't1', KS_ENFORCER: 'e1', KS_ALLOWED_ONLY: 'on' };
+  assert.throws(() => loadSettings({ ...base, KS_BREAK_GLASS_USER_IDS: GLASS }), /KS_ALLOWED_COUNTRIES/);
+  assert.throws(() => loadSettings({ ...base, KS_ALLOWED_COUNTRIES: 'DK' }), /KS_BREAK_GLASS_USER_IDS/);
+  assert.throws(() => loadSettings({ ...base, KS_ALLOWED_ONLY: 'yes' }), /off, report-only or on/);
+  assert.equal(loadSettings({ ...base, KS_ALLOWED_COUNTRIES: 'DK', KS_BREAK_GLASS_USER_IDS: GLASS }).allowedOnly, 'on');
 });

@@ -26,6 +26,7 @@ const report = await runCycle({
   consentAtLevel2: settings.consentAtLevel2,
   breakGlassUserIds: settings.breakGlassUserIds,
   allowedCountries: settings.config.allowedCountries,
+  allowedOnly: settings.allowedOnly,
   store: new FileStateStore(values.state, `${values.state}.audit.jsonl`),
   source: values.commands ? new FileCommandSource(values.commands) : { fetch: async () => [] },
   m365: new GraphClient(new AzureCliTokens()),

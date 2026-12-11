@@ -16,6 +16,9 @@
  *                                  Without it no travel exception is granted without two controllers
  * KS_TRAVEL_COUNTRIES              travel countries approved in advance (ISO codes, comma-separated):
  *                                  a travel exception to one of them needs no controller. Empty by default
+ * KS_ALLOWED_ONLY                  off (default) | report-only | on: the policy "Kill-Switch allowed
+ *                                  countries only" blocks sign-in from outside KS_ALLOWED_COUNTRIES,
+ *                                  except for travel exceptions and break-glass (travel.ts)
  * KS_SETUP                         create (default) | off. Find the Kill-Switch groups and policies by
  *                                  name, and create what is missing (setup.ts, templates.ts)
  * KS_LEVEL1_GROUP_ID, KS_LEVEL2_GROUP_ID
@@ -63,6 +66,7 @@ export interface ConnectorSettings {
   defenderIsolate: boolean;
   lockdownExcludeUserIds: string[];
   breakGlassUserIds: string[];
+  allowedOnly: 'off' | 'report-only' | 'on';
   stateEndpoint?: string;
   controlPlaneUrl?: string;
   enforcerKeyUrl?: string;
@@ -151,6 +155,11 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
   const travelCountries = (env.KS_TRAVEL_COUNTRIES ?? '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
   for (const c of travelCountries) if (!/^[A-Z]{2}$/.test(c)) throw new Error('KS_TRAVEL_COUNTRIES: two-letter country codes, comma-separated');
 
+  const allowedOnlyRaw = env.KS_ALLOWED_ONLY?.trim() || 'off';
+  if (allowedOnlyRaw !== 'off' && allowedOnlyRaw !== 'report-only' && allowedOnlyRaw !== 'on') throw new Error('KS_ALLOWED_ONLY: off, report-only or on');
+  if (allowedOnlyRaw !== 'off' && !allowedCountries.length) throw new Error('KS_ALLOWED_ONLY needs KS_ALLOWED_COUNTRIES');
+  if (allowedOnlyRaw !== 'off' && !breakGlassUserIds.length) throw new Error('KS_ALLOWED_ONLY needs KS_BREAK_GLASS_USER_IDS');
+
   const controlPlaneUrl = env.KS_CONTROL_PLANE_URL?.trim() || undefined;
   const enforcerKeyUrl = env.KS_ENFORCER_KEY?.trim() || undefined;
   if (controlPlaneUrl && !enforcerKeyUrl) throw new Error('KS_ENFORCER_KEY is required with KS_CONTROL_PLANE_URL');
@@ -178,6 +187,7 @@ export function loadSettings(env: NodeJS.ProcessEnv, platformKeys: readonly stri
     defenderIsolate: bool('KS_DEFENDER_ISOLATE', false),
     lockdownExcludeUserIds,
     breakGlassUserIds,
+    allowedOnly: allowedOnlyRaw,
     stateEndpoint: env.KS_STATE_ENDPOINT?.trim() || undefined,
     controlPlaneUrl,
     enforcerKeyUrl,

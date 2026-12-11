@@ -59,6 +59,19 @@ export interface ConnectorState extends EnforcerState {
   layout?: Layout;
   /** Country blocks (PROTOCOL.md §1.1): the named location and policy, and whether the connector switched the policy on. */
   countries?: CountryRecord;
+  /** Sign-in only from the allowed countries, with travel exceptions (travel.ts). */
+  travel?: TravelRecord;
+}
+
+export interface TravelRecord {
+  /** "Kill-Switch allowed countries", "Kill-Switch travellers" and "Kill-Switch allowed countries only". */
+  location?: string;
+  group?: string;
+  policy?: string;
+  /** The connector switched the base policy (recorded before it does); restored with KS_ALLOWED_ONLY=off. */
+  on?: AppliedPolicy;
+  /** Travel set ("ES", "ES-FR") → its location, group and policy. */
+  sets?: Record<string, { location?: string; group?: string; policy?: string }>;
 }
 
 export interface CountryRecord {
@@ -174,6 +187,42 @@ export function parseState(text: string): ConnectorState {
       rec.on = { previous: a.previous, at: a.at };
     }
     out.countries = rec;
+  }
+  if (v.travel !== undefined) out.travel = parseTravel(v.travel);
+  return out;
+}
+
+function parseTravel(t: unknown): TravelRecord {
+  if (!isObj(t)) throw new Error('state: bad travel');
+  const id = (x: unknown, what: string): string | undefined => {
+    if (x === undefined) return undefined;
+    if (typeof x !== 'string' || !GUID.test(x)) throw new Error(`state: bad travel ${what}`);
+    return x;
+  };
+  const out: TravelRecord = {};
+  for (const k of ['location', 'group', 'policy'] as const) {
+    const v = id(t[k], k);
+    if (v) out[k] = v;
+  }
+  if (t.on !== undefined) {
+    const a = t.on;
+    if (!isObj(a) || (a.previous !== 'disabled' && a.previous !== 'enabledForReportingButNotEnforced') || typeof a.at !== 'string') {
+      throw new Error('state: bad travel record');
+    }
+    out.on = { previous: a.previous, at: a.at };
+  }
+  if (t.sets !== undefined) {
+    if (!isObj(t.sets)) throw new Error('state: bad travel sets');
+    out.sets = {};
+    for (const [k, r] of Object.entries(t.sets)) {
+      if (!/^[A-Z]{2}(-[A-Z]{2})*$/.test(k) || !isObj(r)) throw new Error(`state: bad travel set ${k}`);
+      const set: { location?: string; group?: string; policy?: string } = {};
+      for (const f of ['location', 'group', 'policy'] as const) {
+        const v = id(r[f], `${k} ${f}`);
+        if (v) set[f] = v;
+      }
+      out.sets[k] = set;
+    }
   }
   return out;
 }

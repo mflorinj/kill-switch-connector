@@ -51,6 +51,63 @@ export function countryPolicyTemplate(locationId: string, breakGlass: readonly s
   };
 }
 
+/**
+ * Sign-in only from the countries the organisation works from (PROTOCOL.md §1.2): one named location
+ * with those countries, and one policy that blocks sign-in from everywhere else, for everyone except
+ * the break-glass accounts and the people travelling (the group below, managed by the connector).
+ */
+export const ALLOWED_LOCATION_NAME = 'Kill-Switch allowed countries';
+export const ALLOWED_POLICY_NAME = 'Kill-Switch allowed countries only';
+export const TRAVELLERS_GROUP_NAME = 'Kill-Switch travellers';
+export const TRAVELLERS_GROUP_DESCRIPTION =
+  'Kill-Switch: people with a travel exception in force. Excluded from "Kill-Switch allowed countries only" while they are in a travel group. Managed by the Kill-Switch connector; do not add members by hand.';
+
+/** A travel exception for one set of countries: "Kill-Switch travel ES" or "Kill-Switch travel ES-FR". */
+export function travelName(countries: readonly string[]): string {
+  return `Kill-Switch travel ${[...countries].sort().join('-')}`;
+}
+export function travelGroupDescription(countries: readonly string[]): string {
+  return `Kill-Switch: people travelling to ${[...countries].sort().join(', ')}. Managed by the Kill-Switch connector; do not add members by hand.`;
+}
+
+export function namedCountriesTemplate(displayName: string, countries: readonly string[]): Record<string, unknown> {
+  return {
+    '@odata.type': '#microsoft.graph.countryNamedLocation',
+    displayName,
+    countriesAndRegions: [...new Set(countries)].sort(),
+    includeUnknownCountriesAndRegions: false,
+    countryLookupMethod: 'clientIpAddress',
+  };
+}
+
+/**
+ * Block sign-in from everywhere outside `locationId`. Created off.
+ * - The base policy: everyone except break-glass and the travellers group.
+ * - A travel policy: only the travel group (the location then holds the allowed countries and the
+ *   travel countries).
+ */
+export function outsideLocationPolicyTemplate(
+  displayName: string,
+  locationId: string,
+  { includeGroup, excludeGroup, breakGlass }: { includeGroup?: string; excludeGroup?: string; breakGlass: readonly string[] },
+): Record<string, unknown> {
+  return {
+    displayName,
+    state: 'disabled',
+    conditions: {
+      clientAppTypes: ['all'],
+      applications: allApps,
+      users: {
+        ...(includeGroup ? { includeGroups: [includeGroup] } : { includeUsers: ['All'] }),
+        excludeUsers: [...new Set(breakGlass)],
+        ...(excludeGroup ? { excludeGroups: [excludeGroup] } : {}),
+      },
+      locations: { includeLocations: ['All'], excludeLocations: [locationId] },
+    },
+    grantControls: { operator: 'OR', builtInControls: ['block'] },
+  };
+}
+
 export type PolicyKey = keyof typeof POLICY_NAMES;
 
 type State = 'enabled' | 'disabled' | 'enabledForReportingButNotEnforced';

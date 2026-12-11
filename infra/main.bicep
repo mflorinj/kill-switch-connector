@@ -91,6 +91,10 @@ param breakGlassUserIds string
 @description('Countries the organisation works from (ISO codes, comma-separated, e.g. DK,SE). Never blocked by a country block; empty: no country can be blocked (PROTOCOL.md §1.1).')
 param allowedCountries string = 'DK'
 
+@description('Sign-in only from the allowed countries (PROTOCOL.md §1.2): report-only (default for new installations: the first week shows who would be blocked), on, or off.')
+@allowed([ 'off', 'report-only', 'on' ])
+param allowedOnly string = 'report-only'
+
 @description('Travel countries approved in advance (ISO codes, comma-separated). A travel exception to one of them needs no controller; empty by default (PROTOCOL.md §1.2).')
 param travelCountries string = ''
 
@@ -264,6 +268,7 @@ var appSettings = [
   { name: 'KS_LOCKDOWN_EXCLUDE_USER_IDS', value: lockdownExcludeUserIds }
   { name: 'KS_BREAK_GLASS_USER_IDS', value: breakGlassUserIds }
   { name: 'KS_ALLOWED_COUNTRIES', value: allowedCountries }
+  { name: 'KS_ALLOWED_ONLY', value: allowedOnly }
   { name: 'KS_TRAVEL_COUNTRIES', value: travelCountries }
   { name: 'KS_REQUESTER_KEYS', value: requesterKeys }
   { name: 'KS_CONTROLLER_KEYS', value: controllerKeys }

@@ -17,6 +17,7 @@ import { levelInForce } from '../protocol/index.ts';
 import type { Defender } from './defender.ts';
 import { GraphError, type M365 } from './graph.ts';
 import { countriesInForce, countriesRefused } from './countries.ts';
+import { enforceTravel, travellersInForce, type AllowedOnly } from './travel.ts';
 import { enforceableLevel, planTenant, planUsers, type LevelledPolicy, type TenantPlan, type UserPlan } from './plan.ts';
 import { COUNTRY_LOCATION_NAME, COUNTRY_POLICY_NAME, countryLocationTemplate, countryPolicyTemplate } from './templates.ts';
 import { ensureLayout, layoutComplete, mergeLayout, recentlyCreated, SECURITY_DEFAULTS_HINT } from './setup.ts';
@@ -52,6 +53,8 @@ export interface CycleDeps {
   breakGlassUserIds?: readonly string[];
   /** Countries the organisation works from: never blocked. Empty: no country is blocked. */
   allowedCountries?: ReadonlySet<string>;
+  /** Sign-in only from the allowed countries, with travel exceptions (travel.ts). Default off. */
+  allowedOnly?: AllowedOnly;
   store: StateStore;
   source: CommandSource;
   m365: M365;
@@ -97,6 +100,8 @@ export interface Done {
   consent?: 'off' | 'restored';
   /** The blocked countries were set (the list), or the country policy switched off. */
   countries?: string;
+  /** Allowed countries only and travel exceptions (travel.ts). */
+  travel?: string[];
 }
 
 const emptyDone = (): Done => ({ added: [], added2: [], revoked: [], removed: [], removed2: [], enabled: [], restored: [], isolated: [], released: [] });
@@ -344,13 +349,17 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
         : `note: country block not enforced, KS_ALLOWED_COUNTRIES is not set: ${refused.join(',')}`,
     );
   }
-  // Travel exceptions (PROTOCOL.md §1.2) are kept and reported, not yet enforced in Microsoft 365.
-  for (const [key, s] of Object.entries(state.levels)) {
-    if (key.startsWith('travel:') && levelInForce(s, now()) > 0) report.errors.push(`not enforced yet: ${key}`);
-  }
+  // Allowed countries only, with travel exceptions (PROTOCOL.md §1.2, travel.ts).
+  const allowedOnly: AllowedOnly = d.allowedOnly ?? 'off';
+  const travellers = travellersInForce(state, now(), allowedCountries, breakGlass);
+  for (const k of travellers.badIds) report.errors.push(`travel: not an object id: ${k}`);
+  if (travellers.protected.length) report.errors.push(`note: travel for break-glass accounts ignored: ${travellers.protected.join(',')}`);
+  const travelChange = allowedOnly !== 'off' || Boolean(state.travel?.on);
+  if (allowedOnly === 'off' && travellers.byUser.size) report.errors.push('note: travel exceptions not enforced, KS_ALLOWED_ONLY is off');
   const countryChange = blockCountries.length > 0 || Boolean(state.countries?.on);
   const wouldChange =
     countryChange ||
+    travelChange ||
     (userPlan && (userPlan.add.length || userPlan.add2.length || userPlan.revoke.length || userPlan.remove.length || userPlan.remove2.length)) ||
     (tenantPlan && (tenantPlan.enable.length || tenantPlan.restore.length)) ||
     (consent && consent.action !== 'forget') ||
@@ -370,6 +379,8 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
         `isolate=${toIsolate.map((x) => x.machine).join(',')}`,
         `release=${d.defender ? toRelease.join(',') : ''}`,
         `countries=${blockCountries.join(',')}${!blockCountries.length && state.countries?.on ? 'off' : ''}`,
+        `allowed-only=${allowedOnly}`,
+        `travel=${[...travellers.byUser].map(([u, c]) => `${u}:${c.join('+')}`).join(',')}`,
       ].join(' ');
       const memo = d.reportOnlyMemo;
       const t = now();
@@ -485,6 +496,30 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
   // Country blocks: tightening and undoing in one place (countries.ts).
   const countriesNow = await enforceCountries(blockCountries);
 
+  // Allowed countries only and travel exceptions (travel.ts).
+  const travelDone: string[] = [];
+  const travelNow = travelChange
+    ? await enforceTravel(
+        {
+          m365: d.m365,
+          mode: allowedOnly,
+          allowed: allowedCountries,
+          breakGlass,
+          travellers,
+          create: d.setup === 'create',
+          persist: async (rec) => {
+            etag = await d.store.save({ ...state, travel: rec }, etag);
+            state = { ...state, travel: structuredClone(rec) };
+          },
+          iso,
+          errors: report.errors,
+          done: travelDone,
+        },
+        state.travel,
+      )
+    : state.travel;
+  if (travelDone.length) report.done.travel = travelDone;
+
   // Then undo what is no longer in force.
   for (const u of userPlan?.remove2 ?? []) {
     try {
@@ -546,12 +581,23 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
   if (changed.length) {
     await audit({ kind: 'enforce', detail: changed.map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : v}`).join(' ') });
   }
-  const before = JSON.stringify([state.applied, state.policies, state.isolated ?? {}, state.consent ?? null, state.countries ?? null]);
-  const after = JSON.stringify([applied, policies, isolated, consentRecord ?? null, countriesNow ?? null]);
+  const before = JSON.stringify([state.applied, state.policies, state.isolated ?? {}, state.consent ?? null, state.countries ?? null, state.travel ?? null]);
+  const after = JSON.stringify([applied, policies, isolated, consentRecord ?? null, countriesNow ?? null, travelNow ?? null]);
   if (before !== after) {
     try {
-      const { consent: _c, countries: _k, ...rest } = state;
-      await d.store.save({ ...rest, applied, policies, isolated, ...(consentRecord ? { consent: consentRecord } : {}), ...(countriesNow ? { countries: countriesNow } : {}) }, etag);
+      const { consent: _c, countries: _k, travel: _t, ...rest } = state;
+      await d.store.save(
+        {
+          ...rest,
+          applied,
+          policies,
+          isolated,
+          ...(consentRecord ? { consent: consentRecord } : {}),
+          ...(countriesNow ? { countries: countriesNow } : {}),
+          ...(travelNow ? { travel: travelNow } : {}),
+        },
+        etag,
+      );
     } catch (e) {
       // Microsoft 365 already changed. The next cycle repairs the records: everything switched on
       // or added is already recorded as ours, so at worst sessions are revoked once more.

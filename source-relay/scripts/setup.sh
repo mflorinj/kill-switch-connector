@@ -3,6 +3,7 @@
 #
 #   bash source-relay/scripts/setup.sh --resource-group RG --prefix NAME --source SOURCE \
 #        --kinds kind1,kind2 [--test-kind KIND] [--env-out FILE] [--control-plane URL] [--rotate-secret]
+#        [--min-tls 1.2|1.3]   lowest TLS version the relay accepts (default 1.3; 1.2 rolls back)
 #   ... --show    what is set now? Reads only, never shows a value
 #   ... --test    send a test signal through the relay with the pairing that is there
 #
@@ -23,7 +24,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
-RG="" PREFIX="" SOURCE="" KINDS="" TEST_KIND="" ENV_OUT="" MODE="setup" ROTATE=""
+RG="" PREFIX="" SOURCE="" KINDS="" TEST_KIND="" ENV_OUT="" MODE="setup" ROTATE="" MIN_TLS="1.3"
 KS_URL="https://panel.kill-switch.com/api/"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,11 +36,13 @@ while [ $# -gt 0 ]; do
     --env-out) ENV_OUT="$2"; shift 2 ;;
     --control-plane) KS_URL="$2"; shift 2 ;;
     --rotate-secret) ROTATE=1; shift ;;
+    --min-tls) MIN_TLS="$2"; shift 2 ;;
     --show) MODE="show"; shift ;;
     --test) MODE="test"; shift ;;
     *) echo "error: unknown option $1"; exit 1 ;;
   esac
 done
+[[ "$MIN_TLS" == "1.2" || "$MIN_TLS" == "1.3" ]] || { echo "error: --min-tls must be 1.2 or 1.3."; exit 1; }
 [ -n "$RG" ] && [[ "$PREFIX" =~ ^[a-z0-9]{3,12}$ ]] || { echo "error: --resource-group and --prefix (3-12 lower-case letters/digits) are required."; exit 1; }
 
 az account show -o none 2>/dev/null || { echo "error: you are not signed in to Azure. Run 'az login' and try again."; exit 1; }
@@ -114,7 +117,7 @@ KID=$(setting KS_SOURCE_KEY_ID)
 echo "1/5  Deploying the relay's resources in $RG …"
 az deployment group create -g "$RG" -n "ks-relay-$PREFIX" -f "$HERE/infra/main.bicep" -o json \
   -p namePrefix="$PREFIX" ksSource="$SOURCE" ksKinds="$KINDS" ksTestKind="$TEST_KIND" controlPlaneUrl="$KS_URL" \
-     ksEnforcer="$ENFORCER" ksKeyId="$KID" > "$TMP/deploy.json" \
+     ksEnforcer="$ENFORCER" ksKeyId="$KID" minTlsVersion="$MIN_TLS" > "$TMP/deploy.json" \
   || { echo "error: the deployment failed (see above)."; exit 1; }
 read -r APP HOST VAULT VAULT_ID < <(node -e '
 const o = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).properties.outputs;

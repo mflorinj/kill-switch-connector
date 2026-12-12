@@ -61,6 +61,18 @@ test('status: signed with the enforcer key, carries levels and results, `at` str
   assert.deepEqual(b.results, [], 'delivered results are not sent again');
   assert.ok(b.at > a.at, 'a later status has a later `at`, even within the same millisecond');
   assert.notEqual(a.nonce, b.nonce);
+  assert.deepEqual(a.features, ['planned_travel'], 'says it understands planned trips (§1.2.1)');
+  assert.equal((a as { allowedCountries?: unknown }).allowedCountries, undefined, 'no allowed countries set: not said');
+});
+
+test('status: carries the allowed countries, sorted (§7)', async () => {
+  const key = enforcerKey();
+  const cp = fakeControlPlane(key);
+  const src = new ControlPlaneSource('https://cp.example/api', 'enf_1', async () => key, cp.fetchFn, () => T0);
+  src.allowedCountries = ['SE', 'DK', 'NO'];
+  await src.fetch(0);
+  assert.deepEqual((cp.seen[0]?.request as { allowedCountries?: string[] }).allowedCountries, ['DK', 'NO', 'SE']);
+  assert.ok(cp.seen[0]?.ok, 'and it is signed with the rest');
 });
 
 test('status: results are kept when the control plane does not answer', async () => {

@@ -270,6 +270,8 @@ a request signed with the enforcer's own key (§9.4):
 - `features` (optional): what the enforcer implements beyond the base protocol. Today only
   `"planned_travel"` (§1.2.1). The control plane accepts a planned travel exception only for
   enforcers that report it. Absent: none.
+- `allowedCountries` (optional): the countries sign-in is always allowed from (ISO codes, at most 250),
+  so a requester can tell a person that no travel exception is needed. Absent: not said.
 - `at` must be within 2 minutes of the control plane's clock and later than the enforcer's previous
   request; `nonce` is 16 random bytes. A status that is unsigned, stale or replayed is refused.
 

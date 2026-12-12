@@ -61,6 +61,8 @@ export class ControlPlaneSource implements CommandSource {
   private pending: ResultReport[] = [];
   /** The control plane's last answer said the fingerprint is not confirmed yet (PROTOCOL.md §7). */
   awaitingConfirmation = false;
+  /** KS_ALLOWED_COUNTRIES, reported in the status (§7) so nobody asks to travel where they may already sign in. */
+  allowedCountries: string[] = [];
 
   constructor(base: string, enforcer: string, key: () => Promise<EnforcerKey>, fetchFn: Fetch = (u, i) => fetch(u, { ...i, redirect: 'error' }), now: () => number = Date.now) {
     this.base = controlPlaneBase(base);
@@ -92,6 +94,7 @@ export class ControlPlaneSource implements CommandSource {
       results,
       // §7: tells the control plane (and so the requester) that planned trips (§1.2.1) are understood.
       features: [...ENFORCER_FEATURES],
+      ...(this.allowedCountries.length ? { allowedCountries: [...this.allowedCountries].sort().slice(0, 250) } : {}),
       at: new Date(t).toISOString(),
       nonce: b64url(randomBytes(16)),
     };

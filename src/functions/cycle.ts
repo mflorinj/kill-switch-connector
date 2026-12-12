@@ -72,8 +72,10 @@ async function prepare(log: (line: string) => void): Promise<Ready | null> {
     lastSettingsError = msg;
     return null;
   }
-  const source: CommandSource = settings.controlPlaneUrl
-    ? new ControlPlaneSource(settings.controlPlaneUrl, settings.config.enforcer, openKey)
+  const cps = settings.controlPlaneUrl ? new ControlPlaneSource(settings.controlPlaneUrl, settings.config.enforcer, openKey) : null;
+  if (cps) cps.allowedCountries = [...(settings.config.allowedCountries ?? [])];
+  const source: CommandSource = cps
+    ? cps
     : settings.commandsBlobUrl
       ? new BlobCommandSource(settings.commandsBlobUrl, tokens)
       : settings.commandsFile

@@ -38,6 +38,13 @@ param ksTenant string = ''
 @description('This connector\'s id at the control plane (KS_ENFORCER). Empty with a pairing code.')
 param ksEnforcer string = ''
 
+@description('Lowest TLS version the Function App accepts (incoming). The connector has only a timer trigger: nothing calls its site, so 1.3 is safe. 1.2 rolls back.')
+@allowed([
+  '1.2'
+  '1.3'
+])
+param minTlsVersion string = '1.3'
+
 @description('Start in report-only (recommended for the first week) or enforce.')
 @allowed([
   'report-only'
@@ -146,6 +153,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
   kind: 'StorageV2'
   properties: {
+    // TLS1_2: Azure Storage cannot require TLS 1.3 as its minimum yet (1.3 is still negotiated).
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
     allowBlobPublicAccess: false
@@ -310,7 +318,7 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
     }
     siteConfig: {
       ftpsState: 'Disabled'
-      minTlsVersion: '1.2'
+      minTlsVersion: minTlsVersion
       http20Enabled: true
       appSettings: appSettings
     }

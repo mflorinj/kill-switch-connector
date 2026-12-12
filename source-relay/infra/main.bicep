@@ -36,6 +36,13 @@ param ksEnforcer string = ''
 @description('The relay key (a fixed version), made once by scripts/setup.sh. Not made here: deploying a key again can give it a new version, and the pairing would no longer match.')
 param ksKeyId string = ''
 
+@description('Lowest TLS version the Function App accepts (incoming). Only the application (Node) calls the relay. 1.2 rolls back if an application cannot use TLS 1.3.')
+@allowed([
+  '1.2'
+  '1.3'
+])
+param minTlsVersion string = '1.3'
+
 @description('Node.js on Flex Consumption.')
 @allowed([
   '22'
@@ -61,6 +68,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
   kind: 'StorageV2'
   properties: {
+    // TLS1_2: Azure Storage cannot require TLS 1.3 as its minimum yet (1.3 is still negotiated).
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
     allowBlobPublicAccess: false
@@ -164,7 +172,7 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
     }
     siteConfig: {
       ftpsState: 'Disabled'
-      minTlsVersion: '1.2'
+      minTlsVersion: minTlsVersion
       http20Enabled: true
       appSettings: [
         { name: 'AzureWebJobsStorage__accountName', value: storage.name }

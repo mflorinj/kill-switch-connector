@@ -25,6 +25,11 @@ export interface Envelope {
   scope: Scope;
   level: Level;
   expiresAt: string | null;
+  /**
+   * A planned travel exception (§1.2.1): `grant` only, optional. The exception is held from the
+   * moment it is applied but opens sign-in only from `startsAt`. Absent: from now.
+   */
+  startsAt?: string;
   reason: string;
   issuedAt: string;
   notAfter: string;
@@ -51,8 +56,10 @@ const SCOPE_ID = /^[A-Za-z0-9._@-]{1,128}$/;
 const COUNTRY = /^[A-Z]{2}$/;
 /** A country block always ends by itself, at most this long after it was issued. */
 export const MAX_COUNTRY_BLOCK_MS = 7 * 24 * 60 * 60_000;
-/** A travel exception always ends by itself, at most this long after it was issued (§1.2). */
+/** A travel exception always ends by itself, at most this long after it starts (§1.2). */
 export const MAX_TRAVEL_MS = 30 * 24 * 60 * 60_000;
+/** A planned travel exception starts at most this long after it was issued (§1.2.1). */
+export const MAX_TRAVEL_LEAD_MS = 30 * 24 * 60 * 60_000;
 const REASON = /^[a-z0-9_]{1,40}$/;
 const NONCE = /^[A-Za-z0-9_-]{22}$/;
 const KID = /^[A-Za-z0-9_-]{22}$/;
@@ -105,7 +112,10 @@ function parseScope(v: unknown): Scope | null {
 
 /** The envelope, or null when anything about it is not exactly as PROTOCOL.md §3 says. */
 export function parseEnvelope(v: unknown): Envelope | null {
-  if (!isObject(v) || !exactKeys(v, ENVELOPE_KEYS)) return null;
+  // `startsAt` is the one optional key (§1.2.1). An older enforcer, which does not know it, rejects
+  // the whole command — it never opens a planned trip early.
+  const hasStart = isObject(v) && Object.prototype.hasOwnProperty.call(v, 'startsAt');
+  if (!isObject(v) || !exactKeys(v, hasStart ? [...ENVELOPE_KEYS, 'startsAt'] : ENVELOPE_KEYS)) return null;
   if (v.v !== 1) return null;
   for (const k of ['id', 'tenant', 'enforcer'] as const) if (typeof v[k] !== 'string' || !ID.test(v[k] as string)) return null;
   if (typeof v.seq !== 'number' || !Number.isSafeInteger(v.seq) || v.seq < 1) return null;
@@ -141,10 +151,18 @@ export function parseEnvelope(v: unknown): Envelope | null {
       if (exp === null || exp - issued > MAX_COUNTRY_BLOCK_MS) return null;
     }
   }
-  // A travel exception always ends by itself, at most 30 days after it was issued.
+  // A travel exception always ends by itself, at most 30 days after it starts; a planned one
+  // starts after it was issued, at most 30 days ahead, and before it ends (§1.2.1).
+  let start: number | null = null;
+  if (hasStart) {
+    if (v.action !== 'grant') return null;
+    start = parseTime(v.startsAt);
+    if (start === null || start <= issued || start - issued > MAX_TRAVEL_LEAD_MS) return null;
+  }
   if (v.action === 'grant') {
     const exp = parseTime(v.expiresAt);
-    if (exp === null || exp - issued > MAX_TRAVEL_MS) return null;
+    if (exp === null || exp - (start ?? issued) > MAX_TRAVEL_MS) return null;
+    if (start !== null && exp <= start) return null;
   }
   return {
     v: 1,
@@ -156,6 +174,7 @@ export function parseEnvelope(v: unknown): Envelope | null {
     scope,
     level: v.level as Level,
     expiresAt: v.expiresAt as string | null,
+    ...(hasStart ? { startsAt: v.startsAt as string } : {}),
     reason: v.reason,
     issuedAt: v.issuedAt as string,
     notAfter: v.notAfter as string,

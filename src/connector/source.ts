@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   b64url,
+  ENFORCER_FEATURES,
   MAX_STATUS_RESULTS,
   requestBytes,
   type LevelReport,
@@ -89,6 +90,8 @@ export class ControlPlaneSource implements CommandSource {
       lastSeq: afterSeq,
       levels,
       results,
+      // §7: tells the control plane (and so the requester) that planned trips (§1.2.1) are understood.
+      features: [...ENFORCER_FEATURES],
       at: new Date(t).toISOString(),
       nonce: b64url(randomBytes(16)),
     };

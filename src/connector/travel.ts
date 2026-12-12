@@ -22,7 +22,7 @@
  *   it changed itself (recorded before it does).
  * - A country block (§1.1) still applies to a traveller: it is a separate policy.
  */
-import { levelInForce } from '../protocol/index.ts';
+import { levelInForce, started } from '../protocol/index.ts';
 import { isGuid, type M365, type PolicyInfo } from './graph.ts';
 import type { ConnectorState, PolicyState, TravelRecord } from './state.ts';
 import {
@@ -56,7 +56,8 @@ export function travellersInForce(state: ConnectorState, nowMs: number, allowed:
   const prot = new Set<string>();
   for (const [key, s] of Object.entries(state.levels)) {
     const m = TRAVEL_KEY.exec(key);
-    if (!m || levelInForce(s, nowMs) === 0) continue;
+    // A planned trip (§1.2.1) is held but opens nothing before it starts.
+    if (!m || levelInForce(s, nowMs) === 0 || !started(s, nowMs)) continue;
     const [, id, country] = m as unknown as [string, string, string];
     if (!isGuid(id)) {
       badIds.push(key);

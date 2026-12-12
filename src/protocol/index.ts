@@ -7,6 +7,8 @@ export {
   scopeKey,
   MAX_SIGNATURES,
   MAX_COUNTRY_BLOCK_MS,
+  MAX_TRAVEL_MS,
+  MAX_TRAVEL_LEAD_MS,
   type Action,
   type Envelope,
   type Level,
@@ -18,6 +20,7 @@ export {
 export {
   decide,
   levelInForce,
+  started,
   tightens,
   MAX_FUTURE_SKEW_MS,
   MAX_VALIDITY_MS,
@@ -30,6 +33,8 @@ export {
 export {
   levelsInForce,
   requestBytes,
+  ENFORCER_FEATURES,
+  type EnforcerFeature,
   scopeFromKey,
   MAX_STATUS_LEVELS,
   MAX_STATUS_RESULTS,

@@ -46,6 +46,13 @@ export interface EnforcerConfig {
 export interface ScopeState {
   level: Level;
   expiresAt: string | null;
+  /** A planned travel exception (§1.2.1): held now, opens sign-in only from here. */
+  startsAt?: string;
+}
+
+/** Whether a travel exception has started at `nowMs` (one without `startsAt` has). */
+export function started(s: ScopeState | undefined, nowMs: number): boolean {
+  return !s?.startsAt || (parseTime(s.startsAt) ?? 0) <= nowMs;
 }
 
 export interface EnforcerState {
@@ -155,9 +162,11 @@ export function decide(config: EnforcerConfig, state: EnforcerState, command: un
   let changed = false;
   if (e.action === 'grant') {
     // A new travel exception, or the same one for longer. Never a shorter one: that is a revoke.
+    // The new grant replaces the old one as signed, start included: a window is never widened by
+    // joining two grants, so nothing opens that nobody signed (§1.2.1).
     const old = levelInForce(prev, nowMs) ? (parseTime(prev?.expiresAt) ?? 0) : 0;
     if ((parseTime(e.expiresAt) ?? 0) > old) {
-      levels[key] = { level: 1, expiresAt: e.expiresAt };
+      levels[key] = { level: 1, expiresAt: e.expiresAt, ...(e.startsAt ? { startsAt: e.startsAt } : {}) };
       changed = true;
     }
   } else if (e.action === 'revoke') {

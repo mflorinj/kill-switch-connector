@@ -1,0 +1,812 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890",
+      "templateHash": "11743553750171977030"
+    }
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Azure region."
+      }
+    },
+    "namePrefix": {
+      "type": "string",
+      "defaultValue": "killswitch",
+      "minLength": 3,
+      "maxLength": 12,
+      "metadata": {
+        "description": "Short name used in resource names (lower-case letters and digits)."
+      }
+    },
+    "pairingCode": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "One-time pairing code from the control plane (XXXX-XXXX-XXXX-XXXX). The connector pairs itself on its first run; then confirm its fingerprint at the control plane. Leave empty when you set ksTenant and ksEnforcer yourself."
+      }
+    },
+    "ksTenant": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Organisation id at the Kill-Switch control plane (KS_TENANT). Empty with a pairing code."
+      }
+    },
+    "ksEnforcer": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "This connector's id at the control plane (KS_ENFORCER). Empty with a pairing code."
+      }
+    },
+    "mode": {
+      "type": "string",
+      "defaultValue": "report-only",
+      "allowedValues": [
+        "report-only",
+        "enforce"
+      ],
+      "metadata": {
+        "description": "Start in report-only (recommended for the first week) or enforce."
+      }
+    },
+    "platformMaxLevel": {
+      "type": "int",
+      "defaultValue": 1,
+      "minValue": 0,
+      "maxValue": 3,
+      "metadata": {
+        "description": "Highest level the control plane may reach alone (0-3)."
+      }
+    },
+    "requireTwoForLockdown": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Organisation-wide level 3 needs two controllers."
+      }
+    },
+    "setup": {
+      "type": "string",
+      "defaultValue": "create",
+      "allowedValues": [
+        "create",
+        "off"
+      ],
+      "metadata": {
+        "description": "create: the connector finds its groups and policies by name and creates what is missing (src/connector/templates.ts). off: only the ids below."
+      }
+    },
+    "level1GroupId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Object id of the Kill-Switch Level 1 group. Empty: setup finds or creates it."
+      }
+    },
+    "level2GroupId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Object id of the Kill-Switch Level 2 group. Empty: setup finds or creates it."
+      }
+    },
+    "tenantLevel1PolicyIds": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Conditional Access policy ids for organisation-wide level 1, comma-separated. Empty: setup."
+      }
+    },
+    "tenantLevel2PolicyIds": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Conditional Access policy ids for organisation-wide level 2, comma-separated. Empty: setup."
+      }
+    },
+    "tenantLevel3PolicyIds": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Conditional Access policy ids for organisation-wide level 3 (lockdown), comma-separated. Empty: setup."
+      }
+    },
+    "blockConsentAtLevel2": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Organisation-wide level 2 also switches off users' consent to apps."
+      }
+    },
+    "defenderIsolate": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "User level 2 also isolates the user's devices in Microsoft Defender (needs Defender for Endpoint or Business, and grant-graph-permissions.sh --defender)."
+      }
+    },
+    "lockdownExcludeUserIds": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Accounts excluded from the lockdown policy setup creates, besides the break-glass accounts, comma-separated (optional)."
+      }
+    },
+    "breakGlassUserIds": {
+      "type": "string",
+      "minLength": 36,
+      "metadata": {
+        "description": "Break-glass accounts' object ids, comma-separated. Required: every Kill-Switch policy excludes them."
+      }
+    },
+    "allowedCountries": {
+      "type": "string",
+      "defaultValue": "DK",
+      "metadata": {
+        "description": "Countries the organisation works from (ISO codes, comma-separated, e.g. DK,SE). Never blocked by a country block; empty: no country can be blocked (PROTOCOL.md §1.1)."
+      }
+    },
+    "allowedOnly": {
+      "type": "string",
+      "defaultValue": "report-only",
+      "allowedValues": [
+        "off",
+        "report-only",
+        "on"
+      ],
+      "metadata": {
+        "description": "Sign-in only from the allowed countries (PROTOCOL.md §1.2): report-only (default for new installations: the first week shows who would be blocked), on, or off."
+      }
+    },
+    "travelCountries": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Travel countries approved in advance (ISO codes, comma-separated). A travel exception to one of them needs no controller; empty by default (PROTOCOL.md §1.2)."
+      }
+    },
+    "requesterKeys": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Public keys (base64url SPKI, comma-separated) of the system people ask for a travel exception from, e.g. a workplace app. Empty: no travel exception without two controllers (PROTOCOL.md §1.2)."
+      }
+    },
+    "controllerKeys": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Controller public keys (base64url SPKI), comma-separated. Until the setup page enrolls them."
+      }
+    },
+    "controlPlaneUrl": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Control plane URL, e.g. https://panel.kill-switch.com/api. Empty: commands come from the commands blob (pilot without the control plane)."
+      }
+    },
+    "nodeVersion": {
+      "type": "string",
+      "defaultValue": "24",
+      "allowedValues": [
+        "22",
+        "24"
+      ],
+      "metadata": {
+        "description": "Node.js on Flex Consumption."
+      }
+    },
+    "grantGraphPermissions": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Grant the Microsoft Graph permissions in this deployment (needs Privileged Role Administrator or Global Administrator). Off: run infra/grant-graph-permissions.sh afterwards."
+      }
+    },
+    "installVersion": {
+      "type": "string",
+      "defaultValue": "v0.6.0",
+      "metadata": {
+        "description": "Release to install (set by the release, e.g. v0.4.0). Empty: install with scripts/install.sh."
+      }
+    },
+    "installSha256": {
+      "type": "string",
+      "defaultValue": "fc24249230b647b310a3f4abcf10bcbb061ace94133207c27ccb884f66839878",
+      "metadata": {
+        "description": "SHA-256 of that release's connector.zip (set by the release). The package is installed only if it matches."
+      }
+    },
+    "uploaderObjectId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Object id of the administrator who sets up the connector: may upload the pilot commands blob (Storage Blob Data Contributor) and pair it with the control plane (Key Vault Crypto User on the connector key). Optional."
+      }
+    }
+  },
+  "variables": {
+    "suffix": "[uniqueString(resourceGroup().id, parameters('namePrefix'))]",
+    "storageName": "[take(format('{0}{1}', parameters('namePrefix'), variables('suffix')), 24)]",
+    "vaultName": "[take(format('{0}kv{1}', parameters('namePrefix'), variables('suffix')), 24)]",
+    "appName": "[format('{0}-{1}', parameters('namePrefix'), variables('suffix'))]",
+    "roleBlobDataOwner": "b7e6dc6d-f1e8-4753-8033-0f276bb0955b",
+    "roleBlobDataContributor": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+    "roleTableDataContributor": "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+    "roleMonitoringMetricsPublisher": "3913510d-42f4-4e42-8a64-420c390055eb",
+    "roleKeyVaultCryptoUser": "12338af0-0e69-4776-bea7-57ae8d297424",
+    "graphAppId": "00000003-0000-0000-c000-000000000000",
+    "defenderAppId": "fc780465-2017-40d4-a0c5-307022471b92",
+    "graphPermissions": "[concat(createArray('GroupMember.ReadWrite.All', 'User.RevokeSessions.All', 'Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess', 'Group.Create', 'Policy.ReadWrite.Authorization'), if(parameters('defenderIsolate'), createArray('Directory.Read.All'), createArray()))]",
+    "defenderPermissions": "[if(parameters('defenderIsolate'), createArray('Machine.Read.All', 'Machine.Isolate'), createArray())]",
+    "roleWebsiteContributor": "de139f84-1756-47ae-9be6-808fbbe84772",
+    "install": "[and(not(empty(parameters('installVersion'))), not(empty(parameters('installSha256'))))]"
+  },
+  "imports": {
+    "microsoftGraphV1": {
+      "provider": "MicrosoftGraph",
+      "version": "1.0.0"
+    }
+  },
+  "resources": {
+    "storage": {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "[variables('storageName')]",
+      "location": "[parameters('location')]",
+      "sku": {
+        "name": "Standard_LRS"
+      },
+      "kind": "StorageV2",
+      "properties": {
+        "minimumTlsVersion": "TLS1_2",
+        "supportsHttpsTrafficOnly": true,
+        "allowBlobPublicAccess": false,
+        "allowSharedKeyAccess": false,
+        "defaultToOAuthAuthentication": true
+      }
+    },
+    "blobService": {
+      "type": "Microsoft.Storage/storageAccounts/blobServices",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}', variables('storageName'), 'default')]",
+      "dependsOn": [
+        "storage"
+      ]
+    },
+    "releasesContainer": {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}/{2}', variables('storageName'), 'default', 'releases')]",
+      "properties": {
+        "publicAccess": "None"
+      },
+      "dependsOn": [
+        "blobService"
+      ]
+    },
+    "commandsContainer": {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}/{2}', variables('storageName'), 'default', 'commands')]",
+      "properties": {
+        "publicAccess": "None"
+      },
+      "dependsOn": [
+        "blobService"
+      ]
+    },
+    "logs": {
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "apiVersion": "2023-09-01",
+      "name": "[format('{0}-logs-{1}', parameters('namePrefix'), variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "sku": {
+          "name": "PerGB2018"
+        },
+        "retentionInDays": 90
+      }
+    },
+    "insights": {
+      "type": "Microsoft.Insights/components",
+      "apiVersion": "2020-02-02",
+      "name": "[format('{0}-ai-{1}', parameters('namePrefix'), variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "kind": "web",
+      "properties": {
+        "Application_Type": "web",
+        "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs-{1}', parameters('namePrefix'), variables('suffix')))]",
+        "DisableLocalAuth": true
+      },
+      "dependsOn": [
+        "logs"
+      ]
+    },
+    "vault": {
+      "type": "Microsoft.KeyVault/vaults",
+      "apiVersion": "2023-07-01",
+      "name": "[variables('vaultName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "tenantId": "[tenant().tenantId]",
+        "sku": {
+          "family": "A",
+          "name": "premium"
+        },
+        "enableRbacAuthorization": true,
+        "enableSoftDelete": true,
+        "softDeleteRetentionInDays": 90,
+        "enablePurgeProtection": true
+      }
+    },
+    "enforcerKey": {
+      "type": "Microsoft.KeyVault/vaults/keys",
+      "apiVersion": "2023-07-01",
+      "name": "[format('{0}/{1}', variables('vaultName'), 'enforcer-signing')]",
+      "properties": {
+        "kty": "EC-HSM",
+        "curveName": "P-256",
+        "keyOps": [
+          "sign",
+          "verify"
+        ],
+        "attributes": {
+          "enabled": true,
+          "exportable": false
+        }
+      },
+      "dependsOn": [
+        "vault"
+      ]
+    },
+    "plan": {
+      "type": "Microsoft.Web/serverfarms",
+      "apiVersion": "2024-04-01",
+      "name": "[format('{0}-plan-{1}', parameters('namePrefix'), variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "kind": "functionapp",
+      "sku": {
+        "name": "FC1",
+        "tier": "FlexConsumption"
+      },
+      "properties": {
+        "reserved": true
+      }
+    },
+    "app": {
+      "type": "Microsoft.Web/sites",
+      "apiVersion": "2024-04-01",
+      "name": "[variables('appName')]",
+      "location": "[parameters('location')]",
+      "kind": "functionapp,linux",
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', format('{0}-plan-{1}', parameters('namePrefix'), variables('suffix')))]",
+        "httpsOnly": true,
+        "functionAppConfig": {
+          "deployment": {
+            "storage": {
+              "type": "blobContainer",
+              "value": "[format('{0}releases', reference('storage').primaryEndpoints.blob)]",
+              "authentication": {
+                "type": "SystemAssignedIdentity"
+              }
+            }
+          },
+          "scaleAndConcurrency": {
+            "maximumInstanceCount": 40,
+            "instanceMemoryMB": 2048
+          },
+          "runtime": {
+            "name": "node",
+            "version": "[parameters('nodeVersion')]"
+          }
+        },
+        "siteConfig": {
+          "ftpsState": "Disabled",
+          "minTlsVersion": "1.2",
+          "http20Enabled": true,
+          "appSettings": [
+            {
+              "name": "AzureWebJobsStorage__accountName",
+              "value": "[variables('storageName')]"
+            },
+            {
+              "name": "AzureWebJobsStorage__credential",
+              "value": "managedidentity"
+            },
+            {
+              "name": "AzureWebJobsDisableHomepage",
+              "value": "true"
+            },
+            {
+              "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+              "value": "[reference('insights').ConnectionString]"
+            },
+            {
+              "name": "APPLICATIONINSIGHTS_AUTHENTICATION_STRING",
+              "value": "Authorization=AAD"
+            },
+            {
+              "name": "KS_TENANT",
+              "value": "[parameters('ksTenant')]"
+            },
+            {
+              "name": "KS_ENFORCER",
+              "value": "[parameters('ksEnforcer')]"
+            },
+            {
+              "name": "KS_PAIRING_CODE",
+              "value": "[parameters('pairingCode')]"
+            },
+            {
+              "name": "KS_MODE",
+              "value": "[parameters('mode')]"
+            },
+            {
+              "name": "KS_PLATFORM_MAX_LEVEL",
+              "value": "[string(parameters('platformMaxLevel'))]"
+            },
+            {
+              "name": "KS_REQUIRE_TWO_FOR_LOCKDOWN",
+              "value": "[if(parameters('requireTwoForLockdown'), 'true', 'false')]"
+            },
+            {
+              "name": "KS_SETUP",
+              "value": "[parameters('setup')]"
+            },
+            {
+              "name": "KS_LEVEL1_GROUP_ID",
+              "value": "[parameters('level1GroupId')]"
+            },
+            {
+              "name": "KS_LEVEL2_GROUP_ID",
+              "value": "[parameters('level2GroupId')]"
+            },
+            {
+              "name": "KS_TENANT_LEVEL1_POLICY_IDS",
+              "value": "[parameters('tenantLevel1PolicyIds')]"
+            },
+            {
+              "name": "KS_TENANT_LEVEL2_POLICY_IDS",
+              "value": "[parameters('tenantLevel2PolicyIds')]"
+            },
+            {
+              "name": "KS_TENANT_LEVEL3_POLICY_IDS",
+              "value": "[parameters('tenantLevel3PolicyIds')]"
+            },
+            {
+              "name": "KS_TENANT_LEVEL2_BLOCK_CONSENT",
+              "value": "[if(parameters('blockConsentAtLevel2'), 'true', 'false')]"
+            },
+            {
+              "name": "KS_DEFENDER_ISOLATE",
+              "value": "[if(parameters('defenderIsolate'), 'true', 'false')]"
+            },
+            {
+              "name": "KS_LOCKDOWN_EXCLUDE_USER_IDS",
+              "value": "[parameters('lockdownExcludeUserIds')]"
+            },
+            {
+              "name": "KS_BREAK_GLASS_USER_IDS",
+              "value": "[parameters('breakGlassUserIds')]"
+            },
+            {
+              "name": "KS_ALLOWED_COUNTRIES",
+              "value": "[parameters('allowedCountries')]"
+            },
+            {
+              "name": "KS_ALLOWED_ONLY",
+              "value": "[parameters('allowedOnly')]"
+            },
+            {
+              "name": "KS_TRAVEL_COUNTRIES",
+              "value": "[parameters('travelCountries')]"
+            },
+            {
+              "name": "KS_REQUESTER_KEYS",
+              "value": "[parameters('requesterKeys')]"
+            },
+            {
+              "name": "KS_CONTROLLER_KEYS",
+              "value": "[parameters('controllerKeys')]"
+            },
+            {
+              "name": "KS_STATE_ENDPOINT",
+              "value": "[reference('storage').primaryEndpoints.table]"
+            },
+            {
+              "name": "KS_CONTROL_PLANE_URL",
+              "value": "[parameters('controlPlaneUrl')]"
+            },
+            {
+              "name": "KS_ENFORCER_KEY",
+              "value": "[reference('enforcerKey').keyUriWithVersion]"
+            },
+            {
+              "name": "KS_COMMANDS_BLOB_URL",
+              "value": "[if(empty(parameters('controlPlaneUrl')), format('{0}commands/commands.json', reference('storage').primaryEndpoints.blob), '')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "enforcerKey",
+        "insights",
+        "plan",
+        "storage"
+      ]
+    },
+    "ftpCreds": {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+      "apiVersion": "2023-12-01",
+      "name": "[format('{0}/{1}', variables('appName'), 'ftp')]",
+      "properties": {
+        "allow": false
+      },
+      "dependsOn": [
+        "app"
+      ]
+    },
+    "scmCreds": {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+      "apiVersion": "2023-12-01",
+      "name": "[format('{0}/{1}', variables('appName'), 'scm')]",
+      "properties": {
+        "allow": false
+      },
+      "dependsOn": [
+        "app"
+      ]
+    },
+    "appBlob": {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), resourceId('Microsoft.Web/sites', variables('appName')), variables('roleBlobDataOwner'))]",
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleBlobDataOwner'))]",
+        "principalId": "[reference('app', '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "app",
+        "storage"
+      ]
+    },
+    "appTable": {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), resourceId('Microsoft.Web/sites', variables('appName')), variables('roleTableDataContributor'))]",
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleTableDataContributor'))]",
+        "principalId": "[reference('app', '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "app",
+        "storage"
+      ]
+    },
+    "appInsights": {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Insights/components', format('{0}-ai-{1}', parameters('namePrefix'), variables('suffix')))]",
+      "name": "[guid(resourceId('Microsoft.Insights/components', format('{0}-ai-{1}', parameters('namePrefix'), variables('suffix'))), resourceId('Microsoft.Web/sites', variables('appName')), variables('roleMonitoringMetricsPublisher'))]",
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleMonitoringMetricsPublisher'))]",
+        "principalId": "[reference('app', '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "app",
+        "insights"
+      ]
+    },
+    "appKey": {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.KeyVault/vaults/keys', variables('vaultName'), 'enforcer-signing')]",
+      "name": "[guid(resourceId('Microsoft.KeyVault/vaults/keys', variables('vaultName'), 'enforcer-signing'), resourceId('Microsoft.Web/sites', variables('appName')), variables('roleKeyVaultCryptoUser'))]",
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleKeyVaultCryptoUser'))]",
+        "principalId": "[reference('app', '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "app",
+        "enforcerKey"
+      ]
+    },
+    "uploaderKey": {
+      "condition": "[not(empty(parameters('uploaderObjectId')))]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.KeyVault/vaults/keys', variables('vaultName'), 'enforcer-signing')]",
+      "name": "[guid(resourceId('Microsoft.KeyVault/vaults/keys', variables('vaultName'), 'enforcer-signing'), parameters('uploaderObjectId'), variables('roleKeyVaultCryptoUser'))]",
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleKeyVaultCryptoUser'))]",
+        "principalId": "[parameters('uploaderObjectId')]",
+        "principalType": "User"
+      },
+      "dependsOn": [
+        "enforcerKey"
+      ]
+    },
+    "uploader": {
+      "condition": "[not(empty(parameters('uploaderObjectId')))]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), parameters('uploaderObjectId'), variables('roleBlobDataContributor'))]",
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleBlobDataContributor'))]",
+        "principalId": "[parameters('uploaderObjectId')]",
+        "principalType": "User"
+      },
+      "dependsOn": [
+        "storage"
+      ]
+    },
+    "graphSp": {
+      "condition": "[parameters('grantGraphPermissions')]",
+      "existing": true,
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/servicePrincipals@v1.0",
+      "properties": {
+        "appId": "[variables('graphAppId')]"
+      }
+    },
+    "graphGrants": {
+      "copy": {
+        "name": "graphGrants",
+        "count": "[length(variables('graphPermissions'))]"
+      },
+      "condition": "[parameters('grantGraphPermissions')]",
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/appRoleAssignedTo@v1.0",
+      "properties": {
+        "appRoleId": "[filter(reference('graphSp').appRoles, lambda('r', equals(lambdaVariables('r').value, variables('graphPermissions')[copyIndex()])))[0].id]",
+        "principalId": "[reference('app', '2024-04-01', 'full').identity.principalId]",
+        "resourceId": "[reference('graphSp').id]"
+      },
+      "dependsOn": [
+        "app",
+        "graphSp"
+      ]
+    },
+    "defenderSp": {
+      "condition": "[and(parameters('grantGraphPermissions'), parameters('defenderIsolate'))]",
+      "existing": true,
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/servicePrincipals@v1.0",
+      "properties": {
+        "appId": "[variables('defenderAppId')]"
+      }
+    },
+    "defenderGrants": {
+      "copy": {
+        "name": "defenderGrants",
+        "count": "[length(variables('defenderPermissions'))]"
+      },
+      "condition": "[and(parameters('grantGraphPermissions'), parameters('defenderIsolate'))]",
+      "import": "microsoftGraphV1",
+      "type": "Microsoft.Graph/appRoleAssignedTo@v1.0",
+      "properties": {
+        "appRoleId": "[filter(reference('defenderSp').appRoles, lambda('r', equals(lambdaVariables('r').value, variables('defenderPermissions')[copyIndex()])))[0].id]",
+        "principalId": "[reference('app', '2024-04-01', 'full').identity.principalId]",
+        "resourceId": "[reference('defenderSp').id]"
+      },
+      "dependsOn": [
+        "app",
+        "defenderSp"
+      ]
+    },
+    "installer": {
+      "condition": "[variables('install')]",
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "apiVersion": "2023-01-31",
+      "name": "[format('{0}-install-{1}', parameters('namePrefix'), variables('suffix'))]",
+      "location": "[parameters('location')]"
+    },
+    "installerRole": {
+      "condition": "[variables('install')]",
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Web/sites', variables('appName'))]",
+      "name": "[guid(resourceId('Microsoft.Web/sites', variables('appName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-install-{1}', parameters('namePrefix'), variables('suffix'))), variables('roleWebsiteContributor'))]",
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roleWebsiteContributor'))]",
+        "principalId": "[reference('installer').principalId]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "app",
+        "installer"
+      ]
+    },
+    "installScript": {
+      "condition": "[variables('install')]",
+      "type": "Microsoft.Resources/deploymentScripts",
+      "apiVersion": "2023-08-01",
+      "name": "install-connector",
+      "location": "[parameters('location')]",
+      "kind": "AzureCLI",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-install-{1}', parameters('namePrefix'), variables('suffix'))))]": {}
+        }
+      },
+      "properties": {
+        "azCliVersion": "2.67.0",
+        "timeout": "PT30M",
+        "retentionInterval": "PT1H",
+        "cleanupPreference": "Always",
+        "environmentVariables": [
+          {
+            "name": "VERSION",
+            "value": "[parameters('installVersion')]"
+          },
+          {
+            "name": "SHA",
+            "value": "[parameters('installSha256')]"
+          },
+          {
+            "name": "RG",
+            "value": "[resourceGroup().name]"
+          },
+          {
+            "name": "APP",
+            "value": "[variables('appName')]"
+          }
+        ],
+        "scriptContent": "set -euo pipefail\n[[ \"$VERSION\" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || { echo \"bad version $VERSION\"; exit 1; }\n[[ \"$SHA\" =~ ^[0-9a-f]{64}$ ]] || { echo \"bad sha256\"; exit 1; }\ncurl -fsSL -o connector.zip \"https://github.com/mflorinj/kill-switch-connector/releases/download/$VERSION/connector.zip\"\necho \"$SHA  connector.zip\" | sha256sum -c -\n# A new role assignment can take a few minutes to reach the Function App.\nfor i in $(seq 1 20); do\n  if az functionapp deployment source config-zip -g \"$RG\" -n \"$APP\" --src connector.zip -o none; then\n    echo \"installed $VERSION\"\n    exit 0\n  fi\n  echo \"not yet ($i), trying again in 30 seconds\"\n  sleep 30\ndone\nexit 1\n"
+      },
+      "dependsOn": [
+        "app",
+        "appBlob",
+        "appKey",
+        "appTable",
+        "installer",
+        "installerRole"
+      ]
+    }
+  },
+  "outputs": {
+    "principalId": {
+      "type": "string",
+      "value": "[reference('app', '2024-04-01', 'full').identity.principalId]"
+    },
+    "functionAppName": {
+      "type": "string",
+      "value": "[variables('appName')]"
+    },
+    "storageAccountName": {
+      "type": "string",
+      "value": "[variables('storageName')]"
+    },
+    "commandsBlobUrl": {
+      "type": "string",
+      "value": "[format('{0}commands/commands.json', reference('storage').primaryEndpoints.blob)]"
+    },
+    "enforcerKeyId": {
+      "type": "string",
+      "value": "[reference('enforcerKey').keyUriWithVersion]"
+    }
+  }
+}

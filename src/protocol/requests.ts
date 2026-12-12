@@ -52,6 +52,11 @@ export interface StatusRequest {
   results: ResultReport[];
   /** Optional (§7): e.g. "planned_travel" (§1.2.1). Absent: none. */
   features?: EnforcerFeature[];
+  /**
+   * Optional (§7): the countries sign-in is always allowed from (KS_ALLOWED_COUNTRIES), so a
+   * requester can tell a person no travel exception is needed. Country codes only. Absent: not said.
+   */
+  allowedCountries?: string[];
   at: string;
   nonce: string;
 }

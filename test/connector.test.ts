@@ -1001,14 +1001,15 @@ test('country block: report-only changes nothing and says what it would do', asy
 // ---- Allowed countries only and travel exceptions (PROTOCOL.md §1.2, travel.ts) ----
 
 const requester = keypair();
-function travelCommand(o: { action?: 'grant' | 'revoke'; user?: string; country: string; days?: number; now?: number }, signers: { kp: { privateKey: KeyObject; publicKey: KeyObject }; role: string }[]) {
+function travelCommand(o: { action?: 'grant' | 'revoke'; user?: string; country: string; days?: number; now?: number; startsInDays?: number }, signers: { kp: { privateKey: KeyObject; publicKey: KeyObject }; role: string }[]) {
   const now = o.now ?? T0;
   const grant = (o.action ?? 'grant') === 'grant';
   const envelope = {
     v: 1, id: `cmd_${++seq}`, tenant: 't1', enforcer: 'e1', seq, action: o.action ?? 'grant',
     scope: { type: 'travel', id: o.user ?? ALICE, country: o.country },
     level: grant ? 1 : 0,
-    expiresAt: grant ? new Date(now + (o.days ?? 7) * 24 * 3600_000).toISOString() : null,
+    expiresAt: grant ? new Date(now + ((o.startsInDays ?? 0) + (o.days ?? 7)) * 24 * 3600_000).toISOString() : null,
+    ...(o.startsInDays ? { startsAt: new Date(now + o.startsInDays * 24 * 3600_000).toISOString() } : {}),
     reason: 'travel', issuedAt: new Date(now).toISOString(), notAfter: new Date(now + 60_000).toISOString(), nonce: randomBytes(16).toString('base64url'),
   };
   const bytes = signingBytes(envelope as Json);
@@ -1073,6 +1074,22 @@ test('travel: ES for Alice — travel group first, out of the base policy a cycl
   assert.ok(m365.other.get(es)?.has(ALICE), 'still in the travel group this cycle');
   await run();
   assert.ok(!m365.other.get(es)?.has(ALICE), 'and out of it the cycle after');
+});
+
+test('travel: a planned trip (§1.2.1) is held at once but opens sign-in only from its start', async () => {
+  const { m365, run, source, setNow } = setup('enforce', travelConfig(), { allowedCountries: DK, setup: 'create', allowedOnly: 'on' });
+  source.items.push(travelCommand({ country: 'SE', startsInDays: 4, days: 3 }, [{ kp: requester, role: 'requester' }, { kp: c1, role: 'controller' }]));
+  const r1 = await run();
+  assert.deepEqual(r1.decisions.map((d) => d.decision), ['applied']);
+  assert.equal(groupId(m365, 'Kill-Switch travel SE'), undefined, 'nothing for Sweden before the trip starts');
+  const travellers = groupId(m365, 'Kill-Switch travellers');
+  assert.ok(!travellers || !m365.other.get(travellers)?.has(ALICE), 'still under the base policy');
+  setNow(T0 + 4 * 24 * 3600_000 + 60_000);
+  await run();
+  const se = groupId(m365, 'Kill-Switch travel SE');
+  assert.ok(se && m365.other.get(se)?.has(ALICE), 'from the start: in the travel group');
+  await run();
+  assert.ok(m365.other.get(groupId(m365, 'Kill-Switch travellers'))?.has(ALICE), 'and a cycle later out of the base policy');
 });
 
 test('travel: two countries share one set; a break-glass account is never put in a group; off only notes', async () => {

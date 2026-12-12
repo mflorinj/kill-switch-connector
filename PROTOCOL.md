@@ -101,6 +101,24 @@ seen in their travel group, and leaves the travel group only once they are seen 
 travellers group, so they are never outside both policies. A country block (§1.1) still applies to a
 traveller.
 
+#### 1.2.1 Planned travel
+
+A `grant` may carry `startsAt` (the only optional envelope field): the exception is approved and
+held from the moment it is applied, but opens sign-in only from `startsAt`. This lets a trip be
+approved days before departure, so nobody has to approve it on the day, and keeps sign-in closed
+until then.
+
+- `startsAt` is after `issuedAt`, at most 30 days after it, and before `expiresAt`.
+- `expiresAt` is at most 30 days after `startsAt` (after `issuedAt` when there is no `startsAt`).
+- Only a `grant` may carry it. A `revoke` ends a planned exception before or after it starts.
+- A new `grant` for the same person and country replaces the one held, start included. Two grants are
+  never joined into one wider window.
+- The status report (§7) carries `startsAt` for a planned exception that has not ended.
+
+An enforcer that does not implement §1.2.1 rejects an envelope with `startsAt` as malformed
+(`bad_envelope`): it never opens a planned trip early. A requester should therefore offer a later
+departure only to organisations whose enforcer does.
+
 ## 2. Keys
 
 | Key | Algorithm | Lives in | Enforcer learns it |
@@ -194,7 +212,7 @@ For each command the enforcer:
 | `raise` to level ≤ `platformMaxLevel` | `P = 1` or `C ≥ 1` |
 | `raise` above `platformMaxLevel` | `C ≥ 1` (or `C ≥ 2` for tenant-wide level 3, if the organisation requires it) |
 | `release` (any lowering, including a shorter expiry) | `C ≥ 2` |
-| `grant`, `revoke` (travel exceptions) | §1.2 |
+| `grant`, `revoke` (travel exceptions) | §1.2, §1.2.1 |
 
 5. A `raise` tightens when its level is higher than the level in force, or the same level with a
    later expiry or no expiry over an expiring one. An expired level counts as 0. A `raise` that does
@@ -248,6 +266,10 @@ a request signed with the enforcer's own key (§9.4):
 - `lastSeq`: the enforcer's `lastSeq`. `levels`: the levels in force (expired and level-0 scopes left
   out, at most 500). `results`: decisions since the last delivered status (at most 100), each
   `applied`, `noop`, `rejected:<code>` or `failed:<code>`.
+- `levels` entries may carry `startsAt` (a planned travel exception, §1.2.1).
+- `features` (optional): what the enforcer implements beyond the base protocol. Today only
+  `"planned_travel"` (§1.2.1). The control plane accepts a planned travel exception only for
+  enforcers that report it. Absent: none.
 - `at` must be within 2 minutes of the control plane's clock and later than the enforcer's previous
   request; `nonce` is 16 random bytes. A status that is unsigned, stale or replayed is refused.
 

@@ -112,12 +112,13 @@ test('fingerprint (PROTOCOL.md §9.3) of the platform test key', () => {
     travelCountries: new Set(['SE']),
   };
   let seq = 0;
-  const cmd = (o: { action?: string; country?: string; level?: number; days?: number | null; scope?: unknown }, signers: Array<[ReturnType<typeof kp>, string]>) => {
+  const cmd = (o: { action?: string; country?: string; level?: number; days?: number | null; scope?: unknown; startsAt?: string }, signers: Array<[ReturnType<typeof kp>, string]>) => {
     const envelope = {
       v: 1, id: `cmd_${++seq}`, tenant: 'org_1', enforcer: 'enf_1', seq, action: o.action ?? 'grant',
       scope: o.scope ?? { type: 'travel', id: OID, country: o.country ?? 'ES' },
       level: o.level ?? ((o.action ?? 'grant') === 'grant' ? 1 : 0),
       expiresAt: o.days === null ? null : iso(NOW + (o.days ?? 7) * DAY),
+      ...(o.startsAt ? { startsAt: o.startsAt } : {}),
       reason: 'travel', issuedAt: iso(NOW), notAfter: iso(NOW + 60_000), nonce: randomBytes(16).toString('base64url'),
     };
     const bytes = signingBytes(envelope as unknown as Json);
@@ -176,6 +177,28 @@ test('fingerprint (PROTOCOL.md §9.3) of the platform test key', () => {
     assert.equal(shorter.decision, 'noop');
     const longer = run(cmd({ days: 10 }, [[req, 'requester'], [ctl1, 'controller']]), open.state);
     assert.equal(longer.decision, 'applied');
+  });
+
+  test('travel: a planned trip (§1.2.1) — start after issue, at most 30 days ahead, at most 30 days long, grant only', async () => {
+    const { levelsInForce, started } = await import('../src/protocol/index.ts');
+    const both: Array<[ReturnType<typeof kp>, string]> = [[req, 'requester'], [ctl1, 'controller']];
+    const planned = run(cmd({ startsAt: iso(NOW + 4 * DAY), days: 7 }, both));
+    assert.equal(planned.decision, 'applied');
+    assert.deepEqual(planned.state.levels[KEY], { level: 1, expiresAt: iso(NOW + 7 * DAY), startsAt: iso(NOW + 4 * DAY) });
+    assert.equal(started(planned.state.levels[KEY], NOW), false, 'held, not started');
+    assert.equal(started(planned.state.levels[KEY], NOW + 4 * DAY), true);
+    assert.deepEqual(levelsInForce(planned.state, NOW)[0]?.startsAt, iso(NOW + 4 * DAY), 'the report says from when');
+    // 30 days long counts from the start; the start at most 30 days ahead.
+    assert.equal(run(cmd({ startsAt: iso(NOW + 10 * DAY), days: 40 }, both)).decision, 'applied');
+    assert.equal(run(cmd({ startsAt: iso(NOW + 10 * DAY), days: 41 }, both)).decision === 'rejected', true, 'longer than 30 days from the start');
+    assert.equal(run(cmd({ startsAt: iso(NOW + 31 * DAY), days: 40 }, both)).decision === 'rejected', true, 'starts more than 30 days ahead');
+    assert.equal(run(cmd({ startsAt: iso(NOW), days: 7 }, both)).decision === 'rejected', true, 'a start must be after issue');
+    assert.equal(run(cmd({ startsAt: iso(NOW + 8 * DAY), days: 7 }, both)).decision === 'rejected', true, 'ends before it starts');
+    const rev = run(cmd({ action: 'revoke', days: null, startsAt: iso(NOW + DAY) }, both));
+    assert.equal(rev.decision === 'rejected' && rev.code, 'bad_envelope', 'startsAt only on a grant');
+    // Ending a planned trip before it starts.
+    const cancelled = run(cmd({ action: 'revoke', days: null }, [[req, 'requester']]), planned.state);
+    assert.equal(cancelled.state.levels[KEY], undefined);
   });
 
   test('travel: the status report carries the travel scope back', async () => {

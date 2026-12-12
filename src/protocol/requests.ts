@@ -29,6 +29,8 @@ export interface LevelReport {
   scope: Scope;
   level: Level;
   expiresAt: string | null;
+  /** A planned travel exception (§1.2.1): held, but sign-in opens only from here. */
+  startsAt?: string;
 }
 
 export interface ResultReport {
@@ -37,6 +39,10 @@ export interface ResultReport {
   result: string;
 }
 
+/** What this enforcer implements beyond the base protocol (§7). */
+export const ENFORCER_FEATURES = ['planned_travel'] as const;
+export type EnforcerFeature = (typeof ENFORCER_FEATURES)[number];
+
 export interface StatusRequest {
   v: 1;
   type: 'status';
@@ -44,6 +50,8 @@ export interface StatusRequest {
   lastSeq: number;
   levels: LevelReport[];
   results: ResultReport[];
+  /** Optional (§7): e.g. "planned_travel" (§1.2.1). Absent: none. */
+  features?: EnforcerFeature[];
   at: string;
   nonce: string;
 }
@@ -70,7 +78,7 @@ export function levelsInForce(state: EnforcerState, nowMs: number): LevelReport[
     const level = levelInForce(s, nowMs);
     const scope = scopeFromKey(k);
     if (level === 0 || !scope || scopeKey(scope) !== k) continue;
-    out.push({ scope, level, expiresAt: s.expiresAt });
+    out.push({ scope, level, expiresAt: s.expiresAt, ...(s.startsAt ? { startsAt: s.startsAt } : {}) });
   }
   out.sort((a, b) => (scopeKey(a.scope) < scopeKey(b.scope) ? -1 : 1));
   return out.slice(0, MAX_STATUS_LEVELS);

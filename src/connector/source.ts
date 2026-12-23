@@ -13,6 +13,7 @@ import {
   type PairRequest,
   type ResultReport,
   type StatusRequest,
+  type UserPolicyReport,
 } from '../protocol/index.ts';
 import type { EnforcerKey } from './enforcer-key.ts';
 
@@ -29,6 +30,8 @@ export interface CommandSource {
   report?(results: ResultReport[]): void;
   /** Sends the queued results now, with the new state. Commands in the answer wait for the next fetch. */
   flush?(lastSeq: number, levels: LevelReport[]): Promise<void>;
+  /** The state of the user level policies, sent with every status from now on (§6). */
+  userPolicies?(report: UserPolicyReport[]): void;
 }
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -63,6 +66,8 @@ export class ControlPlaneSource implements CommandSource {
   awaitingConfirmation = false;
   /** KS_ALLOWED_COUNTRIES, reported in the status (§7) so nobody asks to travel where they may already sign in. */
   allowedCountries: string[] = [];
+  /** The last state of the user level policies (§6); absent until the first cycle has read them. */
+  private policies: UserPolicyReport[] | null = null;
 
   constructor(base: string, enforcer: string, key: () => Promise<EnforcerKey>, fetchFn: Fetch = (u, i) => fetch(u, { ...i, redirect: 'error' }), now: () => number = Date.now) {
     this.base = controlPlaneBase(base);
@@ -74,6 +79,10 @@ export class ControlPlaneSource implements CommandSource {
 
   report(results: ResultReport[]): void {
     this.pending = [...this.pending, ...results].slice(-MAX_STATUS_RESULTS);
+  }
+
+  userPolicies(report: UserPolicyReport[]): void {
+    this.policies = report.map((p) => ({ level: p.level, state: p.state }));
   }
 
   async flush(lastSeq: number, levels: LevelReport[]): Promise<void> {
@@ -95,6 +104,8 @@ export class ControlPlaneSource implements CommandSource {
       // §7: tells the control plane (and so the requester) that planned trips (§1.2.1) are understood.
       features: [...ENFORCER_FEATURES],
       ...(this.allowedCountries.length ? { allowedCountries: [...this.allowedCountries].sort().slice(0, 250) } : {}),
+      // §6: a user level policy in report-only, off or missing is shown as a warning at the control plane.
+      ...(this.policies ? { userPolicies: this.policies.map((p) => ({ ...p })) } : {}),
       at: new Date(t).toISOString(),
       nonce: b64url(randomBytes(16)),
     };

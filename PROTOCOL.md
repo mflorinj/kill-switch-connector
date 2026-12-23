@@ -1,6 +1,6 @@
 # Kill-Switch Protocol — v1 (draft)
 
-*Status: draft, 30 Nov 2026; §6, §7 and §9.4 updated 1 Dec 2026. Reference implementation: [src/protocol](src/protocol); test vectors:
+*Status: draft, 30 Nov 2026; §6, §7 and §9.4 updated 1 Dec 2026; §6 `userPolicies` added 23 Dec 2026. Reference implementation: [src/protocol](src/protocol); test vectors:
 [test-vectors/v1.json](test-vectors/v1.json). Breaking changes are allowed until v1 is tagged.*
 
 The Kill-Switch protocol lets a **control plane** (kill-switch.com) and an organisation's
@@ -272,6 +272,15 @@ a request signed with the enforcer's own key (§9.4):
   enforcers that report it. Absent: none.
 - `allowedCountries` (optional): the countries sign-in is always allowed from (ISO codes, at most 250),
   so a requester can tell a person that no travel exception is needed. Absent: not said.
+- `userPolicies` (optional, 23 Dec 2026): the state of the policies that enforce user levels 1 and 2,
+  for example `[ { "level": 1, "state": "enabledForReportingButNotEnforced" }, { "level": 2, "state": "enabled" } ]`.
+  `state` is `enabled`, `enabledForReportingButNotEnforced` (report-only), `disabled` or `missing`
+  (the enforcer has no policy for that level). Anything but `enabled` means a user closed at that
+  level is not held as the level promises (for the connector: level 1 forces no new MFA sign-in,
+  level 2 blocks no sign-in); the control plane shows it as a warning for the organisation. Policies
+  for organisation-wide levels are not listed: they are off until their level is in force. A level the
+  enforcer could not read this time is left out. Absent: not said (an older enforcer, or not read yet
+  since it started), so the control plane keeps what it was told last.
 - `at` must be within 2 minutes of the control plane's clock and later than the enforcer's previous
   request; `nonce` is 16 random bytes. A status that is unsigned, stale or replayed is refused.
 

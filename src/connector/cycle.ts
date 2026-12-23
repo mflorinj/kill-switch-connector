@@ -12,14 +12,14 @@
  * and reports what it would have changed.
  */
 import { createHash } from 'node:crypto';
-import { decide, levelsInForce, parseEnvelope, parseSignedCommand, scopeKey, type EnforcerConfig, type ResultReport } from '../protocol/index.ts';
+import { decide, levelsInForce, parseEnvelope, parseSignedCommand, scopeKey, type EnforcerConfig, type ResultReport, type UserPolicyReport } from '../protocol/index.ts';
 import { levelInForce } from '../protocol/index.ts';
 import type { Defender } from './defender.ts';
-import { GraphError, type M365 } from './graph.ts';
+import { GraphError, type M365, type PolicyInfo } from './graph.ts';
 import { countriesInForce, countriesRefused } from './countries.ts';
 import { enforceTravel, travellersInForce, type AllowedOnly } from './travel.ts';
 import { enforceableLevel, planTenant, planUsers, type LevelledPolicy, type TenantPlan, type UserPlan } from './plan.ts';
-import { COUNTRY_LOCATION_NAME, COUNTRY_POLICY_NAME, countryLocationTemplate, countryPolicyTemplate } from './templates.ts';
+import { COUNTRY_LOCATION_NAME, COUNTRY_POLICY_NAME, countryLocationTemplate, countryPolicyTemplate, POLICY_NAMES } from './templates.ts';
 import { ensureLayout, layoutComplete, mergeLayout, recentlyCreated, SECURITY_DEFAULTS_HINT } from './setup.ts';
 import type { CommandSource } from './source.ts';
 import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } from './state.ts';
@@ -27,6 +27,9 @@ import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } 
 export type Mode = 'report-only' | 'enforce';
 
 const MAX_REJECTION_MEMO = 1000;
+
+/** The warning about user policies that are not on is logged again after this long while it lasts. */
+export const POLICY_WARNING_REPEAT_MS = 60 * 60_000;
 
 /** A report-only "would do" (or a rejection) that stays the same is audited again after this long. */
 export const REPORT_ONLY_REPEAT_MS = 24 * 60 * 60_000;
@@ -70,7 +73,14 @@ export interface CycleDeps {
    * again at most once a day, not every 30 seconds.
    */
   rejectionMemo?: Map<string, number>;
+  /**
+   * Kept by the caller across cycles. The warning about user policies that are not on is logged when
+   * it changes and again every hour while it lasts (it is in every status regardless).
+   */
+  policyWarningMemo?: { last?: string; at?: number };
   log?: (line: string) => void;
+  /** Warnings (the Function: ctx.warn). Default: log. */
+  warn?: (line: string) => void;
 }
 
 export interface CycleReport {
@@ -84,6 +94,8 @@ export interface CycleReport {
   done: Done;
   /** What setup created this cycle. */
   created?: string[];
+  /** The state of the user level policies (PROTOCOL.md §6), as sent in the next status. */
+  userPolicies?: UserPolicyReport[];
   errors: string[];
 }
 
@@ -114,6 +126,24 @@ function seqOf(cmd: unknown): number {
 
 function isNotYetVisible(e: unknown, layout: Parameters<typeof recentlyCreated>[0], id: string, nowMs: number): boolean {
   return e instanceof GraphError && e.status === 404 && recentlyCreated(layout, id, nowMs);
+}
+
+/**
+ * Which user level a group policy enforces: the Kill-Switch group it includes, else its Kill-Switch
+ * name. Null for a policy that is neither (left out of the status).
+ */
+function userPolicyLevel(p: PolicyInfo, layout: { level1Group?: string; level2Group?: string }): 1 | 2 | null {
+  const inc = p.includeGroups ?? [];
+  if (layout.level2Group && inc.includes(layout.level2Group)) return 2;
+  if (layout.level1Group && inc.includes(layout.level1Group)) return 1;
+  if (p.displayName === POLICY_NAMES.user2) return 2;
+  if (p.displayName === POLICY_NAMES.user1) return 1;
+  return null;
+}
+
+/** "missing" is said only when no user policy failed to be read (an unreadable one is not missing). */
+function userPoliciesRead(errors: string[]): boolean {
+  return !errors.some((e) => e.startsWith('read policy ') || e.includes('was just created and is not visible yet'));
 }
 
 function errText(e: unknown): string {
@@ -263,15 +293,50 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       report.errors.push(`read groups: ${errText(e)}`);
     }
   }
-  // The group policies must be on for group membership to do anything: say so if they are not.
+  // The group policies must be on for group membership to do anything: say so if they are not, as
+  // a warning in the log and in the status (PROTOCOL.md §6 `userPolicies`), every cycle. A policy in
+  // report-only or off means level 1 forces no new MFA sign-in and level 2 blocks no sign-in: closing
+  // a user then only adds them to the group and revokes their sessions.
+  const userPolicies = new Map<1 | 2, UserPolicyReport['state']>();
   for (const id of layout.userPolicies) {
     try {
       const p = await d.m365.getPolicy(id);
+      const level = userPolicyLevel(p, layout);
+      // Two policies for one level: the weaker state is the one to report.
+      if (level && userPolicies.get(level) !== 'disabled' && userPolicies.get(level) !== 'enabledForReportingButNotEnforced') userPolicies.set(level, p.state);
       if (p.state !== 'enabled') report.errors.push(`note: policy "${p.displayName}" is ${p.state}; its group's members are not affected until it is on`);
     } catch (e) {
       if (isNotYetVisible(e, layout, id, now())) report.errors.push(`note: policy ${id} was just created and is not visible yet`);
       else report.errors.push(`read policy ${id}: ${errText(e)}`);
     }
+  }
+  for (const level of [1, 2] as const) {
+    const group = level === 1 ? layout.level1Group : layout.level2Group;
+    // No policy for a group that exists (and is not brand new: its policy comes a cycle later).
+    if (group && !recentlyCreated(layout, group, now()) && !userPolicies.has(level) && !layout.userPolicies.some((id) => recentlyCreated(layout, id, now()))) {
+      if (userPoliciesRead(report.errors)) userPolicies.set(level, 'missing');
+    }
+  }
+  const policyReport: UserPolicyReport[] = [...userPolicies].sort(([a], [b]) => a - b).map(([level, state]) => ({ level, state }));
+  report.userPolicies = policyReport;
+  d.source.userPolicies?.(policyReport);
+  const notEnforced = policyReport.filter((p) => p.state !== 'enabled');
+  const memo = d.policyWarningMemo;
+  if (notEnforced.length) {
+    const line =
+      `WARNING: user level policies not enforced: ${notEnforced.map((p) => `level ${p.level} ${p.state}`).join(', ')}. ` +
+      'Closing a user only adds them to the group and revokes their sessions: level 1 forces no new MFA sign-in, level 2 blocks no sign-in. ' +
+      'Switch "Kill-Switch Level 1 (users)" and "Kill-Switch Level 2 (users)" On in the Entra admin centre (docs/DEPLOY.md, step 1b).';
+    const t = now();
+    if (!memo || memo.last !== line || t - (memo.at ?? 0) >= POLICY_WARNING_REPEAT_MS) {
+      (d.warn ?? log)(line);
+      if (memo) {
+        memo.last = line;
+        memo.at = t;
+      }
+    }
+  } else if (memo) {
+    memo.last = undefined;
   }
   let tenantPlan: TenantPlan | null = null;
   try {

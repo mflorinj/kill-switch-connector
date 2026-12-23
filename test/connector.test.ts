@@ -137,8 +137,15 @@ class FakeM365 implements M365 {
   async createPolicy(body: Record<string, unknown>): Promise<string> {
     const id = `cc000000-0000-4000-8000-${String(this.created.length + 1).padStart(12, '0')}`;
     this.created.push(body);
-    const users = (body.conditions as { users: { excludeUsers: string[]; excludeGroups?: string[] } }).users;
-    this.policies.set(id, { id, displayName: String(body.displayName), state: body.state as PolicyState, excludeUsers: [...users.excludeUsers], excludeGroups: [...(users.excludeGroups ?? [])] });
+    const users = (body.conditions as { users: { excludeUsers: string[]; excludeGroups?: string[]; includeGroups?: string[] } }).users;
+    this.policies.set(id, {
+      id,
+      displayName: String(body.displayName),
+      state: body.state as PolicyState,
+      excludeUsers: [...users.excludeUsers],
+      excludeGroups: [...(users.excludeGroups ?? [])],
+      includeGroups: [...(users.includeGroups ?? [])],
+    });
     this.calls.push(`create policy ${String(body.displayName)} ${String(body.state)}`);
     return id;
   }
@@ -906,6 +913,135 @@ test('setup: with security defaults on, a group policy is created in report-only
   const users = m365.created.filter((p) => String(p.displayName).endsWith('(users)'));
   assert.deepEqual(users.map((p) => p.state), ['enabledForReportingButNotEnforced', 'enabledForReportingButNotEnforced']);
   assert.ok(r.errors.some((e) => e.startsWith('note:') && e.includes('security defaults')));
+});
+
+// ---- User level policies not On (PROTOCOL.md §6 `userPolicies`) ----
+
+class StatusQueue extends Queue {
+  sent: unknown[] = [];
+  userPolicies(r: unknown[]): void {
+    this.sent.push(r);
+  }
+}
+
+function setupPolicies(o: { breakGlass?: string[]; mode?: 'enforce' | 'report-only' } = {}) {
+  const store = new MemoryStateStore();
+  const m365 = new FakeM365();
+  m365.policies.clear();
+  const source = new StatusQueue();
+  const warnings: string[] = [];
+  const memo: { last?: string; at?: number } = {};
+  let now = T0;
+  const run = () =>
+    runCycle({
+      config: config(),
+      mode: o.mode ?? 'report-only',
+      setup: 'create',
+      breakGlassUserIds: o.breakGlass ?? [GLASS],
+      store,
+      source,
+      m365,
+      policyWarningMemo: memo,
+      warn: (l) => warnings.push(l),
+      now: () => now,
+    });
+  return { m365, source, run, warnings, setNow: (t: number) => (now = t) };
+}
+
+const userPolicy = (m365: FakeM365, level: 1 | 2) =>
+  [...m365.policies.values()].find((p) => p.displayName === `Kill-Switch Level ${level} (users)`) as PolicyInfo;
+
+test('user policies On, organisation-wide policies Off: no warning, and the status says both are enabled', async () => {
+  const { m365, source, run, warnings } = setupPolicies();
+  await run();
+  const r = await run();
+  assert.equal(r.ok, true, r.errors.join('; '));
+  assert.ok([...m365.policies.values()].filter((p) => p.displayName.endsWith('(organisation)')).every((p) => p.state === 'disabled'), 'organisation-wide policies are Off by design');
+  assert.deepEqual(r.userPolicies, [{ level: 1, state: 'enabled' }, { level: 2, state: 'enabled' }]);
+  assert.deepEqual(source.sent.at(-1), r.userPolicies, 'handed to the source for the next status');
+  assert.deepEqual(warnings, []);
+});
+
+test('a user policy in report-only: a warning in the log and in the status, in report-only and enforce mode', async () => {
+  for (const mode of ['report-only', 'enforce'] as const) {
+    const { m365, source, run, warnings } = setupPolicies({ mode });
+    m365.groups.push({ id: GROUP, displayName: 'Kill-Switch Level 1' }); // existed before: its policy starts in report-only
+    await run();
+    const r = await run();
+    assert.equal(userPolicy(m365, 1).state, 'enabledForReportingButNotEnforced');
+    assert.deepEqual(r.userPolicies, [{ level: 1, state: 'enabledForReportingButNotEnforced' }, { level: 2, state: 'enabled' }], mode);
+    assert.deepEqual(source.sent.at(-1), r.userPolicies);
+    assert.equal(warnings.length, 1, mode);
+    assert.match(warnings[0] as string, /^WARNING: user level policies not enforced: level 1 enabledForReportingButNotEnforced\./);
+    assert.match(warnings[0] as string, /level 1 forces no new MFA sign-in, level 2 blocks no sign-in/);
+  }
+});
+
+test('the warning: once while it lasts, again after an hour or when it changes, and gone once the policies are On', async () => {
+  const { m365, run, warnings, setNow } = setupPolicies();
+  await run();
+  await run();
+  userPolicy(m365, 1).state = 'enabledForReportingButNotEnforced';
+  userPolicy(m365, 2).state = 'enabledForReportingButNotEnforced';
+  await run();
+  await run();
+  assert.equal(warnings.length, 1, 'not every 30 seconds');
+  assert.match(warnings[0] as string, /level 1 enabledForReportingButNotEnforced, level 2 enabledForReportingButNotEnforced/);
+  setNow(T0 + 61 * 60_000);
+  await run();
+  assert.equal(warnings.length, 2, 'again after an hour');
+  userPolicy(m365, 2).state = 'disabled';
+  await run();
+  assert.equal(warnings.length, 3, 'again when it changes');
+  assert.match(warnings[2] as string, /level 2 disabled/);
+  userPolicy(m365, 1).state = 'enabled';
+  userPolicy(m365, 2).state = 'enabled';
+  const r = await run();
+  assert.equal(warnings.length, 3);
+  assert.deepEqual(r.userPolicies, [{ level: 1, state: 'enabled' }, { level: 2, state: 'enabled' }]);
+  userPolicy(m365, 1).state = 'disabled';
+  await run();
+  assert.equal(warnings.length, 4, 'a new warning after it was fixed');
+});
+
+test('a renamed user policy is still found by the group it includes', async () => {
+  const { m365, run } = setupPolicies();
+  await run();
+  await run();
+  const p = userPolicy(m365, 2);
+  p.displayName = 'Our quarantine';
+  p.state = 'disabled';
+  const r = await run();
+  assert.deepEqual(r.userPolicies, [{ level: 1, state: 'enabled' }, { level: 2, state: 'disabled' }]);
+});
+
+test('no user policy for an existing group: reported as missing', async () => {
+  const { m365, run, warnings } = setupPolicies({ breakGlass: [] });
+  m365.groups.push({ id: GROUP, displayName: 'Kill-Switch Level 1' }, { id: GROUP2, displayName: 'Kill-Switch Level 2' });
+  const r = await run();
+  assert.deepEqual(r.userPolicies, [{ level: 1, state: 'missing' }, { level: 2, state: 'missing' }]);
+  assert.match(warnings[0] as string, /level 1 missing, level 2 missing/);
+});
+
+test('new groups whose policies come next cycle are not reported as missing', async () => {
+  const { run, warnings } = setupPolicies();
+  const r = await run();
+  assert.deepEqual(r.userPolicies, []);
+  assert.deepEqual(warnings, []);
+});
+
+test('an unreadable user policy is not reported as missing', async () => {
+  const { m365, run } = setupPolicies();
+  await run();
+  await run();
+  const id = userPolicy(m365, 2).id;
+  const real = m365.getPolicy.bind(m365);
+  m365.getPolicy = async (x: string) => {
+    if (x === id) throw new GraphError(500, 'x', 'read policy: HTTP 500 x');
+    return real(x);
+  };
+  const r = await run();
+  assert.deepEqual(r.userPolicies, [{ level: 1, state: 'enabled' }], 'level 2 not said');
 });
 
 // ---- Country blocks (PROTOCOL.md §1.1) ----

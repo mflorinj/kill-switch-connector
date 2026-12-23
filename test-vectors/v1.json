@@ -73,6 +73,29 @@
         "level": 1
       },
       "output": "{\"level\":1,\"scope\":{\"id\":\"x\",\"type\":\"user\"}}"
+    },
+    {
+      "input": {
+        "v": 1,
+        "type": "status",
+        "enforcer": "enf_1",
+        "lastSeq": 42,
+        "levels": [],
+        "results": [],
+        "userPolicies": [
+          {
+            "level": 1,
+            "state": "enabledForReportingButNotEnforced"
+          },
+          {
+            "level": 2,
+            "state": "enabled"
+          }
+        ],
+        "at": "2026-12-23T12:00:00.000Z",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "output": "{\"at\":\"2026-12-23T12:00:00.000Z\",\"enforcer\":\"enf_1\",\"lastSeq\":42,\"levels\":[],\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"results\":[],\"type\":\"status\",\"userPolicies\":[{\"level\":1,\"state\":\"enabledForReportingButNotEnforced\"},{\"level\":2,\"state\":\"enabled\"}],\"v\":1}"
     }
   ],
   "cases": [

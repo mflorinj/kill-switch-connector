@@ -94,6 +94,7 @@ async function prepare(log: (line: string) => void): Promise<Ready | null> {
 // One per instance: report-only audits a repeated "would do" once, not every 30 seconds.
 const reportOnlyMemo: { last?: string; at?: number } = {};
 const rejectionMemo = new Map<string, number>();
+const policyWarningMemo: { last?: string; at?: number } = {};
 
 app.timer('cycle', {
   schedule: '*/30 * * * * *',
@@ -122,7 +123,9 @@ app.timer('cycle', {
       m365: r.m365,
       reportOnlyMemo,
       rejectionMemo,
+      policyWarningMemo,
       log: (line) => ctx.log(line),
+      warn: (line) => ctx.warn(line),
     });
     if (!report.ok) ctx.warn(JSON.stringify({ stopped: report.stopped, errors: report.errors }));
     // Until the fingerprint is confirmed at the control plane, say so every 10 minutes, with it.

@@ -49,7 +49,7 @@ records what it changes before it changes it, and only ever undoes its own chang
 
 - **Already have some of them?** Groups and policies with exactly these names are used, not
   created again. A group policy created for a group that already existed starts in Report-only; switch
-  it On yourself. Ids in the settings (`level1GroupId`, `tenantLevel1PolicyIds`, …) always win.
+  it On yourself (step 1b). Ids in the settings (`level1GroupId`, `tenantLevel1PolicyIds`, …) always win.
 - **Change them** in the Entra admin centre as you like (for example a stricter level 2 that only
   allows managed devices, if you manage them with Intune). Keep the names and the break-glass
   exclusions.
@@ -67,8 +67,49 @@ records what it changes before it changes it, and only ever undoes its own chang
   everyone and legacy sign-in blocked, both excluding the break-glass accounts), then switch
   security defaults off. Security defaults also cannot register a security key for a break-glass
   account. With security defaults still on, setup creates the group policies in report-only and
-  says so.
+  says so; switch them On once security defaults are off (step 1b).
 - Setup runs in report-only mode too: it is the only change the connector makes in report-only.
+
+## 1b. Check that the user policies are On
+
+Kill-Switch closes a user by putting them in a Kill-Switch group and signing them out. The group only
+does something while its policy is **On**:
+
+| Policy | While it is Report-only or Off |
+|---|---|
+| `Kill-Switch Level 1 (users)` | Level 1 forces **no** new MFA sign-in |
+| `Kill-Switch Level 2 (users)` | Level 2 blocks **no** sign-in |
+
+Setup creates them On, except in two cases: the group already existed before setup, or security
+defaults were still on. Then they start in **Report-only**, and you must switch them On yourself.
+The organisation-wide policies (`… (organisation)`) stay **Off**: the connector switches them on at
+their level.
+
+**Switch them On:** Entra admin centre → Conditional Access → Policies → open each of the
+two policies above → *Enable policy*: **On** → Save. (With security defaults still on, Microsoft refuses;
+replace them first, see step 1.)
+
+**Check it**, any time after the first cycles:
+
+- The two policies show State **On** in the policy list.
+- The control plane shows no warning that the policies for closing a user are not On.
+- The connector log has no line starting `WARNING: user level policies not enforced`. The connector
+  reads the two policies every cycle, logs the warning when it appears or changes and every hour while
+  it lasts, and reports their state in every status (PROTOCOL.md §6, `userPolicies`). In Application
+  Insights:
+
+  ```kusto
+  traces | where message startswith "WARNING: user level policies not enforced" | top 1 by timestamp desc
+  ```
+
+  Or from Cloud Shell, as an administrator:
+
+  ```bash
+  az rest --method get --url "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies?\$select=displayName,state" \
+    --query "value[?starts_with(displayName,'Kill-Switch Level') && ends_with(displayName,'(users)')].{name:displayName,state:state}" -o table
+  ```
+
+  Both must say `enabled`.
 
 ## 2. Deploy (one button, no terminal)
 
@@ -218,7 +259,7 @@ report-only mode nothing in Microsoft 365 changes, whatever the control plane se
 
 ## 7. Enforce
 
-After the test period (a week by default):
+After the test period (a week by default), and once step 1b shows both user policies On:
 
 ```bash
 az functionapp config appsettings set -g rg-kill-switch -n <functionAppName> --settings KS_MODE=enforce

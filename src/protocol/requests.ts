@@ -39,6 +39,17 @@ export interface ResultReport {
   result: string;
 }
 
+/**
+ * The state of the policy that enforces a user level (§6 `userPolicies`): the Conditional Access
+ * state, or `missing` when the enforcer has no such policy. Anything but `enabled` means closing a
+ * user at that level does not do what the level promises.
+ */
+export const USER_POLICY_STATES = ['enabled', 'enabledForReportingButNotEnforced', 'disabled', 'missing'] as const;
+export interface UserPolicyReport {
+  level: 1 | 2;
+  state: (typeof USER_POLICY_STATES)[number];
+}
+
 /** What this enforcer implements beyond the base protocol (§7). */
 export const ENFORCER_FEATURES = ['planned_travel'] as const;
 export type EnforcerFeature = (typeof ENFORCER_FEATURES)[number];
@@ -57,6 +68,8 @@ export interface StatusRequest {
    * requester can tell a person no travel exception is needed. Country codes only. Absent: not said.
    */
   allowedCountries?: string[];
+  /** Optional (§6): the state of the user level 1 and 2 policies. Absent: not said. */
+  userPolicies?: UserPolicyReport[];
   at: string;
   nonce: string;
 }

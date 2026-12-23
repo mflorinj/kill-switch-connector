@@ -181,6 +181,12 @@ for (const n of NAMES) {
 const canonicalInputs: Json[] = [
   { b: 2, a: [3, { d: null, c: true }], 'é': 'ø' },
   { scope: { type: 'user', id: 'x' }, level: 1 },
+  // A status request (§6) with the optional `userPolicies` field.
+  {
+    v: 1, type: 'status', enforcer: 'enf_1', lastSeq: 42, levels: [], results: [],
+    userPolicies: [{ level: 1, state: 'enabledForReportingButNotEnforced' }, { level: 2, state: 'enabled' }],
+    at: '2026-12-23T12:00:00.000Z', nonce: 'AAAAAAAAAAAAAAAAAAAAAA',
+  },
 ];
 const canonicalExamples = canonicalInputs.map((input) => ({ input, output: canonicalJson(input) }));
 

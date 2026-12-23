@@ -44,4 +44,6 @@ export {
   type PairRequest,
   type ResultReport,
   type StatusRequest,
+  type UserPolicyReport,
+  USER_POLICY_STATES,
 } from './requests.ts';

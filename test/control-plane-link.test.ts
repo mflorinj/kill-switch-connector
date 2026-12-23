@@ -75,6 +75,21 @@ test('status: carries the allowed countries, sorted (§7)', async () => {
   assert.ok(cp.seen[0]?.ok, 'and it is signed with the rest');
 });
 
+test('status: carries the user level policies once the connector has read them (§6)', async () => {
+  const key = enforcerKey();
+  const cp = fakeControlPlane(key);
+  const src = new ControlPlaneSource('https://cp.example/api', 'enf_1', async () => key, cp.fetchFn, () => T0);
+  await src.fetch(0);
+  assert.equal((cp.seen[0]?.request as { userPolicies?: unknown }).userPolicies, undefined, 'not read yet: not said');
+  src.userPolicies([{ level: 1, state: 'enabledForReportingButNotEnforced' }, { level: 2, state: 'enabled' }]);
+  await src.fetch(0);
+  await src.fetch(0);
+  for (const s of cp.seen.slice(1)) {
+    assert.deepEqual((s.request as { userPolicies?: unknown }).userPolicies, [{ level: 1, state: 'enabledForReportingButNotEnforced' }, { level: 2, state: 'enabled' }], 'in every status');
+    assert.ok(s.ok, 'and signed with the rest');
+  }
+});
+
 test('status: results are kept when the control plane does not answer', async () => {
   const key = enforcerKey();
   const down = fakeControlPlane(key, [], 503);

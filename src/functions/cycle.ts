@@ -74,7 +74,7 @@ async function prepare(log: (line: string) => void): Promise<Ready | null> {
   }
   const cps = settings.controlPlaneUrl ? new ControlPlaneSource(settings.controlPlaneUrl, settings.config.enforcer, openKey) : null;
   if (cps) cps.allowedCountries = [...(settings.config.allowedCountries ?? [])];
-  if (cps) cps.reportOnly = settings.config.mode === 'report-only';
+  if (cps) cps.reportOnly = settings.mode === 'report-only';
   const source: CommandSource = cps
     ? cps
     : settings.commandsBlobUrl

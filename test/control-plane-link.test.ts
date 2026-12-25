@@ -62,6 +62,9 @@ test('status: signed with the enforcer key, carries levels and results, `at` str
   assert.ok(b.at > a.at, 'a later status has a later `at`, even within the same millisecond');
   assert.notEqual(a.nonce, b.nonce);
   assert.deepEqual(a.features, ['planned_travel'], 'says it understands planned trips (§1.2.1)');
+  src.reportOnly = true;
+  await src.fetch(3);
+  assert.deepEqual((cp.seen[2]!.request as { features?: string[] }).features, ['planned_travel', 'report_only'], 'the test week is said in every status (§7)');
   assert.equal((a as { allowedCountries?: unknown }).allowedCountries, undefined, 'no allowed countries set: not said');
 });
 

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import {
   b64url,
   ENFORCER_FEATURES,
+  REPORT_ONLY_FEATURE,
   MAX_STATUS_RESULTS,
   requestBytes,
   type LevelReport,
@@ -66,6 +67,8 @@ export class ControlPlaneSource implements CommandSource {
   awaitingConfirmation = false;
   /** KS_ALLOWED_COUNTRIES, reported in the status (§7) so nobody asks to travel where they may already sign in. */
   allowedCountries: string[] = [];
+  /** KS_MODE is report-only: said in every status (§7), so a result is never taken for a real closing. */
+  reportOnly = false;
   /** The last state of the user level policies (§6); absent until the first cycle has read them. */
   private policies: UserPolicyReport[] | null = null;
 
@@ -102,7 +105,7 @@ export class ControlPlaneSource implements CommandSource {
       levels,
       results,
       // §7: tells the control plane (and so the requester) that planned trips (§1.2.1) are understood.
-      features: [...ENFORCER_FEATURES],
+      features: [...ENFORCER_FEATURES, ...(this.reportOnly ? [REPORT_ONLY_FEATURE] as const : [])],
       ...(this.allowedCountries.length ? { allowedCountries: [...this.allowedCountries].sort().slice(0, 250) } : {}),
       // §6: a user level policy in report-only, off or missing is shown as a warning at the control plane.
       ...(this.policies ? { userPolicies: this.policies.map((p) => ({ ...p })) } : {}),

@@ -267,9 +267,12 @@ a request signed with the enforcer's own key (§9.4):
   out, at most 500). `results`: decisions since the last delivered status (at most 100), each
   `applied`, `noop`, `rejected:<code>` or `failed:<code>`.
 - `levels` entries may carry `startsAt` (a planned travel exception, §1.2.1).
-- `features` (optional): what the enforcer implements beyond the base protocol. Today only
-  `"planned_travel"` (§1.2.1). The control plane accepts a planned travel exception only for
-  enforcers that report it. Absent: none.
+- `features` (optional): what the enforcer implements beyond the base protocol, and how it runs.
+  `"planned_travel"` (§1.2.1): the control plane accepts a planned travel exception only for enforcers
+  that report it. `"report_only"` (25 Dec 2026): the enforcer checks commands and reports `results`,
+  but changes nothing (the test week), so the control plane must not present an `applied` result as a
+  level that was closed or opened. A receiver ignores features it does not know. Absent: none; an
+  older enforcer does not say that it runs in report-only.
 - `allowedCountries` (optional): the countries sign-in is always allowed from (ISO codes, at most 250),
   so a requester can tell a person that no travel exception is needed. Absent: not said.
 - `userPolicies` (optional, 23 Dec 2026): the state of the policies that enforce user levels 1 and 2,

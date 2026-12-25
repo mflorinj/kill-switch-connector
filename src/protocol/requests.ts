@@ -52,7 +52,9 @@ export interface UserPolicyReport {
 
 /** What this enforcer implements beyond the base protocol (§7). */
 export const ENFORCER_FEATURES = ['planned_travel'] as const;
-export type EnforcerFeature = (typeof ENFORCER_FEATURES)[number];
+/** Reported (§7) while the enforcer checks commands but changes nothing: a state, not an ability. */
+export const REPORT_ONLY_FEATURE = 'report_only';
+export type EnforcerFeature = (typeof ENFORCER_FEATURES)[number] | typeof REPORT_ONLY_FEATURE;
 
 export interface StatusRequest {
   v: 1;

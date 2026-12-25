@@ -34,6 +34,7 @@ export {
   levelsInForce,
   requestBytes,
   ENFORCER_FEATURES,
+  REPORT_ONLY_FEATURE,
   type EnforcerFeature,
   scopeFromKey,
   MAX_STATUS_LEVELS,

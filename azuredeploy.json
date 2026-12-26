@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "11743553750171977030"
+      "templateHash": "2522397715695070755"
     }
   },
   "parameters": {
@@ -45,6 +45,17 @@
       "defaultValue": "",
       "metadata": {
         "description": "This connector's id at the control plane (KS_ENFORCER). Empty with a pairing code."
+      }
+    },
+    "minTlsVersion": {
+      "type": "string",
+      "defaultValue": "1.3",
+      "allowedValues": [
+        "1.2",
+        "1.3"
+      ],
+      "metadata": {
+        "description": "Lowest TLS version the Function App accepts (incoming). The connector has only a timer trigger: nothing calls its site, so 1.3 is safe. 1.2 rolls back."
       }
     },
     "mode": {
@@ -215,14 +226,14 @@
     },
     "installVersion": {
       "type": "string",
-      "defaultValue": "v0.6.1",
+      "defaultValue": "v0.7.0",
       "metadata": {
         "description": "Release to install (set by the release, e.g. v0.4.0). Empty: install with scripts/install.sh."
       }
     },
     "installSha256": {
       "type": "string",
-      "defaultValue": "6cd18c9266a1f08cac5245935ea51f15b1cca48bd601527032d4914d81046602",
+      "defaultValue": "b21e90f8aff403b3a5ecb198b24ac317e06cab838e27f11142fbe4bb71883f8e",
       "metadata": {
         "description": "SHA-256 of that release's connector.zip (set by the release). The package is installed only if it matches."
       }
@@ -417,7 +428,7 @@
         },
         "siteConfig": {
           "ftpsState": "Disabled",
-          "minTlsVersion": "1.2",
+          "minTlsVersion": "[parameters('minTlsVersion')]",
           "http20Enabled": true,
           "appSettings": [
             {

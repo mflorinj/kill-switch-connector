@@ -1,6 +1,6 @@
 # Kill-Switch Protocol — v1 (draft)
 
-*Status: draft, 30 Nov 2026; §6, §7 and §9.4 updated 1 Dec 2026; §6 `userPolicies` added 23 Dec 2026. Reference implementation: [src/protocol](src/protocol); test vectors:
+*Status: draft, 30 Nov 2026; §6, §7 and §9.4 updated 1 Dec 2026; §6 `userPolicies` added 23 Dec 2026, repeated results 27 Dec 2026. Reference implementation: [src/protocol](src/protocol); test vectors:
 [test-vectors/v1.json](test-vectors/v1.json). Breaking changes are allowed until v1 is tagged.*
 
 The Kill-Switch protocol lets a **control plane** (kill-switch.com) and an organisation's
@@ -217,7 +217,9 @@ For each command the enforcer:
 5. A `raise` tightens when its level is higher than the level in force, or the same level with a
    later expiry or no expiry over an expiring one. An expired level counts as 0. A `raise` that does
    not tighten is a no-op. A `release` to a level not lower than the one in force is a no-op.
-6. Executes the enforcement for the new effective state, then reports the result (section 6).
+6. Executes the enforcement for the new effective state, then reports the result (section 6): `applied`
+   only when it has gone through in the system it enforces in, `failed:<code>` when it has not. The
+   enforcer keeps trying, and reports `applied` for the same `seq` when it succeeds.
 
 A rejected command never changes the state. Reject codes, in the order they are checked:
 
@@ -266,6 +268,14 @@ a request signed with the enforcer's own key (§9.4):
 - `lastSeq`: the enforcer's `lastSeq`. `levels`: the levels in force (expired and level-0 scopes left
   out, at most 500). `results`: decisions since the last delivered status (at most 100), each
   `applied`, `noop`, `rejected:<code>` or `failed:<code>`.
+- A `seq` can be reported again when its outcome changes (27 Dec 2026): `failed:<code>` when it could
+  not be carried out, or stopped holding later; `applied` when it then succeeds; `failed:cleanup_<code>`
+  when the level ended by itself but could not be undone; `noop` when an earlier failure no longer
+  matters (the level ended, or the clean-up succeeded). Something that worked must be wrong for about
+  two minutes before it is reported. The connector's codes: `scope_not_supported` (a group),
+  `bad_id`, `break_glass`, `level_2_missing`, `policy_not_on`, `break_glass_not_excluded`,
+  `country_refused`, `not_configured`, `not_permitted`, `throttled`, `not_ready`, `microsoft` (any
+  other error). A receiver must accept codes it does not know. No ids or names are in a code.
 - `levels` entries may carry `startsAt` (a planned travel exception, §1.2.1).
 - `features` (optional): what the enforcer implements beyond the base protocol, and how it runs.
   `"planned_travel"` (§1.2.1): the control plane accepts a planned travel exception only for enforcers

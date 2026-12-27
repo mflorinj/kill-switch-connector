@@ -9,6 +9,7 @@
  */
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import type { EnforcerState, Level } from '../protocol/index.ts';
+import type { Outcome } from './outcome.ts';
 
 export interface AppliedUser {
   /** Level enforced for this user in Microsoft 365. */
@@ -61,6 +62,8 @@ export interface ConnectorState extends EnforcerState {
   countries?: CountryRecord;
   /** Sign-in only from the allowed countries, with travel exceptions (travel.ts). */
   travel?: TravelRecord;
+  /** Scope key → what became of its latest command in Microsoft 365, and what was reported (outcome.ts). */
+  outcomes?: Record<string, Outcome>;
 }
 
 export interface TravelRecord {
@@ -135,7 +138,9 @@ export function parseState(text: string): ConnectorState {
     if (!isObj(s) || !isLevel(s.level) || !(s.expiresAt === null || (typeof s.expiresAt === 'string' && TIME.test(s.expiresAt)))) {
       throw new Error(`state: bad level for ${k}`);
     }
-    levels[k] = { level: s.level, expiresAt: s.expiresAt as string | null };
+    // A planned travel exception (PROTOCOL.md §1.2.1). Losing it would open sign-in before the trip.
+    if (s.startsAt !== undefined && !(typeof s.startsAt === 'string' && TIME.test(s.startsAt))) throw new Error(`state: bad start for ${k}`);
+    levels[k] = { level: s.level, expiresAt: s.expiresAt as string | null, ...(s.startsAt ? { startsAt: s.startsAt as string } : {}) };
   }
   const applied: ConnectorState['applied'] = {};
   for (const [k, a] of Object.entries(v.applied)) {
@@ -189,6 +194,16 @@ export function parseState(text: string): ConnectorState {
     out.countries = rec;
   }
   if (v.travel !== undefined) out.travel = parseTravel(v.travel);
+  if (v.outcomes !== undefined) {
+    if (!isObj(v.outcomes)) throw new Error('state: bad outcomes');
+    out.outcomes = {};
+    for (const [k, o] of Object.entries(v.outcomes)) {
+      if (!isObj(o) || !Number.isSafeInteger(o.seq) || (o.told !== undefined && typeof o.told !== 'string') || (o.bad !== undefined && !Number.isSafeInteger(o.bad))) {
+        throw new Error(`state: bad outcome for ${k}`);
+      }
+      out.outcomes[k] = { seq: o.seq as number, ...(o.told !== undefined ? { told: o.told as string } : {}), ...(o.bad !== undefined ? { bad: o.bad as number } : {}) };
+    }
+  }
   return out;
 }
 

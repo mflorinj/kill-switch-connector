@@ -1220,6 +1220,10 @@ test('travel: a planned trip (§1.2.1) is held at once but opens sign-in only fr
   assert.equal(groupId(m365, 'Kill-Switch travel SE'), undefined, 'nothing for Sweden before the trip starts');
   const travellers = groupId(m365, 'Kill-Switch travellers');
   assert.ok(!travellers || !m365.other.get(travellers)?.has(ALICE), 'still under the base policy');
+  // The start survives being saved and read again (it was lost until 27 Dec 2026: the trip opened at once).
+  setNow(T0 + 30_000);
+  await run();
+  assert.equal(groupId(m365, 'Kill-Switch travel SE'), undefined, 'and nothing in the cycles after');
   setNow(T0 + 4 * 24 * 3600_000 + 60_000);
   await run();
   const se = groupId(m365, 'Kill-Switch travel SE');
@@ -1252,4 +1256,134 @@ test('allowed countries only: settings need the countries and break-glass accoun
   assert.throws(() => loadSettings({ ...base, KS_ALLOWED_COUNTRIES: 'DK' }), /KS_BREAK_GLASS_USER_IDS/);
   assert.throws(() => loadSettings({ ...base, KS_ALLOWED_ONLY: 'yes' }), /off, report-only or on/);
   assert.equal(loadSettings({ ...base, KS_ALLOWED_COUNTRIES: 'DK', KS_BREAK_GLASS_USER_IDS: GLASS }).allowedOnly, 'on');
+});
+
+// --- What became of a command in Microsoft 365 (outcome.ts, PROTOCOL.md §6) ---
+
+type Told = { seq: number; result: string };
+function told(s: ReturnType<typeof setup>, o: { down?: boolean } = {}) {
+  const sent: Told[] = [];
+  let queue: Told[] = [];
+  const src = s.source as CommandSource;
+  src.report = (r) => { queue.push(...r); };
+  src.flush = async () => {
+    if (o.down) throw new Error('control plane: HTTP 503');
+    sent.push(...queue);
+    queue = [];
+  };
+  return { take: () => sent.splice(0).map((r) => r.result), o };
+}
+const byC1 = [{ kp: c1, role: 'controller' as const }];
+const byBoth = [...byC1, { kp: c2, role: 'controller' as const }];
+
+test('outcome: applied is told only when Microsoft 365 has done it, and a failure is told at once', async () => {
+  const s = setup();
+  const out = told(s);
+  s.m365.failAdd = true;
+  s.source.items.push(command({ level: 1 }, byC1));
+  await s.run();
+  assert.deepEqual(out.take(), ['failed:microsoft']);
+  await s.run();
+  assert.deepEqual(out.take(), [], 'the same trouble is told once');
+  s.m365.failAdd = false;
+  await s.run();
+  assert.deepEqual(out.take(), ['applied'], 'and when it goes through');
+  await s.run();
+  assert.deepEqual(out.take(), []);
+});
+
+test('outcome: a group is accepted but never told as carried out', async () => {
+  const s = setup();
+  const out = told(s);
+  s.source.items.push(command({ group: ALICE, level: 1, expiresAt: new Date(T0 + 60_000).toISOString() }, byC1));
+  await s.run();
+  assert.deepEqual(out.take(), ['failed:scope_not_supported']);
+  assert.deepEqual(s.m365.calls, []);
+  s.setNow(T0 + 120_000);
+  await s.run();
+  assert.deepEqual(out.take(), ['noop'], 'over: no longer a problem');
+  assert.equal(stored(s.store).outcomes, undefined);
+});
+
+test('outcome: break-glass and a missing level-2 group are told', async () => {
+  const s = setup();
+  const out = told(s);
+  s.source.items.push(command({ user: GLASS, level: 1 }, byC1), command({ user: BOB, level: 2 }, byC1));
+  await s.run();
+  assert.deepEqual(out.take().sort(), ['failed:break_glass', 'failed:level_2_missing']);
+});
+
+test('outcome: an expired closing that cannot be undone is told after two minutes, and when it is undone', async () => {
+  const s = setup();
+  const out = told(s);
+  s.source.items.push(command({ level: 1, expiresAt: new Date(T0 + 60_000).toISOString() }, byC1));
+  await s.run();
+  assert.deepEqual(out.take(), ['applied']);
+  const remove = s.m365.removeGroupMember.bind(s.m365);
+  s.m365.removeGroupMember = async () => { throw new GraphError(403, 'Authorization_RequestDenied', 'remove member: HTTP 403 Authorization_RequestDenied'); };
+  s.setNow(T0 + 90_000);
+  for (let i = 0; i < 3; i++) await s.run();
+  assert.deepEqual(out.take(), [], 'not for a passing error');
+  await s.run();
+  assert.deepEqual(out.take(), ['failed:cleanup_not_permitted']);
+  s.m365.removeGroupMember = remove;
+  await s.run();
+  assert.deepEqual(out.take(), ['noop']);
+  assert.ok(!s.m365.members.has(ALICE));
+  assert.equal(stored(s.store).outcomes, undefined);
+});
+
+test('outcome: an opening that fails is told, and an organisation-wide closing without the policy', async () => {
+  const s = setup();
+  const out = told(s);
+  s.source.items.push(command({ level: 1 }, byC1));
+  await s.run();
+  s.m365.removeGroupMember = async () => { throw new Error('graph down'); };
+  s.source.items.push(command({ action: 'release', level: 0 }, byBoth));
+  await s.run();
+  assert.deepEqual(out.take(), ['applied', 'failed:microsoft']);
+  s.m365.failEnable = true;
+  s.source.items.push(command({ tenant: true, level: 1 }, byBoth));
+  await s.run();
+  assert.deepEqual(out.take(), ['failed:microsoft']);
+});
+
+test('outcome: not delivered is told again; report-only and rejections as before', async () => {
+  const s = setup();
+  const out = told(s, { down: true });
+  s.source.items.push(command({ level: 1 }, byC1));
+  await s.run();
+  assert.equal(stored(s.store).outcomes[`user:${ALICE}`].told, undefined, 'not remembered as told');
+  out.o.down = false;
+  await s.run();
+  assert.equal(out.take().at(-1), 'applied');
+  const ro = setup('report-only');
+  const o2 = told(ro);
+  ro.source.items.push(command({ level: 1 }, byC1), command({ action: 'release', level: 0 }, byC1));
+  await ro.run();
+  assert.deepEqual(o2.take(), ['applied', 'rejected:not_authorized']);
+  assert.equal(stored(ro.store).outcomes, undefined);
+});
+
+test('outcome: a failure code never carries an id, and the list is bounded', async () => {
+  const { failureCode, bounded, MAX_OUTCOMES } = await import('../src/connector/outcome.ts');
+  for (const e of [`add ${ALICE}: create: HTTP 403 Denied`, `policy ${POLICY}: break-glass not excluded (${GLASS})`, 'x: HTTP 429', 'weird']) assert.match(`failed:cleanup_${failureCode(e)}`, /^failed:[a-z0-9_]{1,40}$/);
+  const many = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`user:${i}`, { seq: i, told: i === 0 ? 'microsoft' : 'ok' }]));
+  const kept = bounded(many);
+  assert.equal(Object.keys(kept).length, MAX_OUTCOMES);
+  assert.ok(kept['user:0'] && kept['user:79'] && !kept['user:1'], 'a failure is kept, then the newest');
+});
+
+test('outcome: a closing whose policy is not on is not told as carried out', async () => {
+  const s = setup('enforce', config(), { setup: 'create' });
+  const out = told(s);
+  await s.run();
+  for (const p of s.m365.policies.values()) if (p.includeGroups?.includes(GROUP)) p.state = 'enabledForReportingButNotEnforced';
+  s.setNow(T0 + 60 * 60_000);
+  s.source.items.push(command({ level: 1, now: T0 + 60 * 60_000 }, byC1));
+  await s.run();
+  assert.deepEqual(out.take(), ['failed:policy_not_on']);
+  for (const p of s.m365.policies.values()) if (p.includeGroups?.includes(GROUP)) p.state = 'enabled';
+  await s.run();
+  assert.deepEqual(out.take(), ['applied']);
 });

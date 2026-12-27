@@ -7,6 +7,8 @@
  *    tighter than the state remembers (and later open it by mistake), only the other way round,
  *    which the next cycle repairs.
  * 4. Enforce the state in force (including levels that expired) and save what was enforced.
+ * 5. Tell the control plane what became of the commands in Microsoft 365 (outcome.ts): `applied` only
+ *    once it has gone through, `failed:<code>` when it has not.
  *
  * In report-only mode (the default, and the first week after setup) step 4 only reads Microsoft 365
  * and reports what it would have changed.
@@ -22,6 +24,7 @@ import { enforceableLevel, planTenant, planUsers, type LevelledPolicy, type Tena
 import { COUNTRY_LOCATION_NAME, COUNTRY_POLICY_NAME, countryLocationTemplate, countryPolicyTemplate, POLICY_NAMES } from './templates.ts';
 import { ensureLayout, layoutComplete, mergeLayout, recentlyCreated, SECURITY_DEFAULTS_HINT } from './setup.ts';
 import type { CommandSource } from './source.ts';
+import { bounded, failureCode, settle, type Facts, type Failures } from './outcome.ts';
 import { ConflictError, type AuditEntry, type ConnectorState, type StateStore } from './state.ts';
 
 export type Mode = 'report-only' | 'enforce';
@@ -206,6 +209,9 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       continue;
     }
     state = { ...state, ...r.state, applied: state.applied };
+    if (env && r.decision === 'applied' && d.mode === 'enforce') {
+      state.outcomes = bounded({ ...(state.outcomes ?? {}), [scopeKey(env.scope)]: { seq: env.seq } });
+    }
     accepted = true;
     report.decisions.push({ ...base, decision: r.decision });
     await audit({
@@ -231,22 +237,32 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     }
   }
 
-  // Results go back to the control plane (PROTOCOL.md §6): at once, once the new state is saved,
-  // so people see the outcome within seconds instead of at the next cycle. A failure here changes
-  // nothing; the results stay queued for the next status.
+  // Results go back to the control plane (PROTOCOL.md §6). What was decided without changing anything is
+  // known now; a command that must be carried out is reported when it has been (`tell`, below).
+  const waiting = new Set(Object.values(state.outcomes ?? {}).map((o) => o.seq));
   const results: ResultReport[] = report.decisions
     .filter((x): x is typeof x & { seq: number } => typeof x.seq === 'number')
+    .filter((x) => x.decision !== 'applied' || !waiting.has(x.seq))
     .map((x) => ({ seq: x.seq, result: x.decision === 'rejected' ? `rejected:${x.code}` : x.decision }));
-  if (results.length && d.source.report) {
-    d.source.report(results);
-    if (d.source.flush) {
-      try {
-        await d.source.flush(state.lastSeq, levelsInForce(state, now()));
-      } catch (e) {
-        log(`status not sent, results kept for the next cycle: ${errText(e)}`);
-      }
+  const failures: Failures = new Map();
+  /** An error that keeps a scope from being as it should be: in the log, and for its commands. */
+  const fail = (target: string, text: string) => {
+    report.errors.push(text);
+    if (!failures.has(target)) failures.set(target, failureCode(text));
+  };
+  /** Sent at once, so people see the outcome within seconds. False: not delivered, tell again next cycle. */
+  const tell = async (): Promise<boolean> => {
+    if (!results.length || !d.source.report) return true;
+    d.source.report(results.splice(0));
+    if (!d.source.flush) return true;
+    try {
+      await d.source.flush(state.lastSeq, levelsInForce(state, now()));
+      return true;
+    } catch (e) {
+      log(`status not sent, results kept for the next cycle: ${errText(e)}`);
+      return false;
     }
-  }
+  };
 
   // Setup: the groups and policies to enforce with. Settings win; the rest is found by name and,
   // with 'create', created once from the templates. Stored in the state, so it is found only once.
@@ -279,7 +295,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
   // 4. Enforce. Read first; a part that cannot be read is skipped (and reported), never guessed.
   let userPlan: UserPlan | null = null;
   if (!layout.level1Group) {
-    report.errors.push('no Kill-Switch Level 1 group (setup has not found or created it)');
+    fail('users', 'no Kill-Switch Level 1 group (setup has not found or created it)');
   } else {
     try {
       const members = await d.m365.listGroupUserIds(layout.level1Group);
@@ -290,7 +306,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       for (const k of userPlan.badIds) report.errors.push(`not an Entra object id: ${k}`);
       for (const u of userPlan.protected) report.errors.push(`break-glass account, not enforced: user:${u}`);
     } catch (e) {
-      report.errors.push(`read groups: ${errText(e)}`);
+      fail('users', `read groups: ${errText(e)}`);
     }
   }
   // The group policies must be on for group membership to do anything: say so if they are not, as
@@ -352,16 +368,18 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
           // A policy setup has just created: Microsoft shows it within minutes. Until then it is
           // simply left out (it is off, so nothing is lost); anything else stops the tenant part.
           if (!isNotYetVisible(e, layout, id, now())) throw e;
-          report.errors.push(`note: policy ${id} was just created and is not visible yet`);
+          const note = `note: policy ${id} was just created and is not visible yet`;
+          if (levelInForce(state.levels.tenant, now()) >= level) fail('tenant', note);
+          else report.errors.push(note);
         }
       }
     }
     tenantPlan = planTenant(state, policies, breakGlass, now(), Boolean(d.consentAtLevel2));
     report.tenant = tenantPlan;
-    if (tenantPlan.notConfigured) report.errors.push('tenant: level in force, but no organisation-wide policies or break-glass accounts configured');
-    for (const b of tenantPlan.blocked) report.errors.push(`policy ${b.id}: break-glass not excluded (${b.missing.join(',') || 'none configured'}), not switched on`);
+    if (tenantPlan.notConfigured) fail('tenant', 'tenant: level in force, but no organisation-wide policies or break-glass accounts configured');
+    for (const b of tenantPlan.blocked) fail('tenant', `policy ${b.id}: break-glass not excluded (${b.missing.join(',') || 'none configured'}), not switched on`);
   } catch (e) {
-    report.errors.push(`read policies: ${errText(e)}`);
+    fail('tenant', `read policies: ${errText(e)}`);
   }
 
   // Users' consent to apps (organisation-wide level 2). Without a record the connector never gives
@@ -378,7 +396,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
         consent = cur.length ? { action: 'forget' } : { action: 'restore', to: state.consent.previous };
       }
     } catch (e) {
-      report.errors.push(`read consent: ${errText(e)}`);
+      fail('tenant', `read consent: ${errText(e)}`);
     }
   }
 
@@ -396,11 +414,14 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
             for (const m of await d.defender.machinesForDevice(dev)) if (!state.isolated?.[m]) toIsolate.push({ machine: m, user: u });
           }
         } catch (e) {
-          report.errors.push(`find devices ${u}: ${errText(e)}`);
+          fail(`user:${u}`, `find devices ${u}: ${errText(e)}`);
         }
       }
     }
-    if (toRelease.length && !d.defender) report.errors.push(`isolated devices to release, but Defender isolation is off: ${toRelease.join(',')}`);
+    if (toRelease.length && !d.defender) {
+      report.errors.push(`isolated devices to release, but Defender isolation is off: ${toRelease.join(',')}`);
+      for (const m of toRelease) failures.set(`user:${state.isolated?.[m]?.user}`, 'not_configured');
+    }
   }
 
   // Country blocks (countries.ts): what is in force, and what is refused here.
@@ -460,6 +481,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     } else if (d.reportOnlyMemo) {
       d.reportOnlyMemo.last = undefined;
     }
+    await tell();
     return finish(report);
   }
 
@@ -501,6 +523,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       state = { ...next, applied: { ...applied }, policies: { ...policies }, isolated: { ...isolated } };
     } catch (e) {
       report.errors.push(`save: ${errText(e)}`);
+      await tell(); // the commands to carry out stay untold: the next cycle does them
       return finish(report, true);
     }
   }
@@ -512,7 +535,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       report.done.enabled.push(p.id);
     } catch (e) {
       const hint = e instanceof GraphError && e.status === 400 ? ` (security defaults still on? ${SECURITY_DEFAULTS_HINT})` : '';
-      report.errors.push(`enable ${p.id}: ${errText(e)}${hint}`);
+      fail('tenant', `enable ${p.id}: ${errText(e)}${hint}`);
     }
   }
   if (consent?.action === 'off') {
@@ -520,7 +543,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       await d.m365.setUserConsent([]);
       report.done.consent = 'off';
     } catch (e) {
-      report.errors.push(`consent off: ${errText(e)}`);
+      fail('tenant', `consent off: ${errText(e)}`);
     }
   }
   for (const u of userPlan?.add ?? []) {
@@ -528,7 +551,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       await d.m365.addGroupMember(layout.level1Group as string, u);
       report.done.added.push(u);
     } catch (e) {
-      report.errors.push(`add ${u}: ${errText(e)}`);
+      fail(`user:${u}`, `add ${u}: ${errText(e)}`);
     }
   }
   for (const u of userPlan?.add2 ?? []) {
@@ -536,7 +559,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       await d.m365.addGroupMember(layout.level2Group as string, u);
       report.done.added2.push(u);
     } catch (e) {
-      report.errors.push(`add2 ${u}: ${errText(e)}`);
+      fail(`user:${u}`, `add2 ${u}: ${errText(e)}`);
     }
   }
   const hasLevel2 = Boolean(layout.level2Group);
@@ -546,7 +569,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       report.done.revoked.push(u);
       applied[u] = { ...applied[u], level: enforceableLevel(userPlan?.desired.get(u) ?? 0, hasLevel2), at: iso() };
     } catch (e) {
-      report.errors.push(`revoke ${u}: ${errText(e)}`);
+      fail(`user:${u}`, `revoke ${u}: ${errText(e)}`);
     }
   }
   for (const x of toIsolate) {
@@ -554,14 +577,17 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       await d.defender?.isolate(x.machine, 'Kill-Switch: user at level 2');
       report.done.isolated.push(x.machine);
     } catch (e) {
-      report.errors.push(`isolate ${x.machine}: ${errText(e)}`);
+      fail(`user:${x.user}`, `isolate ${x.machine}: ${errText(e)}`);
     }
   }
 
   // Country blocks: tightening and undoing in one place (countries.ts).
+  let errorsBefore = report.errors.length;
   const countriesNow = await enforceCountries(blockCountries);
+  failedSince('country', errorsBefore);
 
   // Allowed countries only and travel exceptions (travel.ts).
+  errorsBefore = report.errors.length;
   const travelDone: string[] = [];
   const travelNow = travelChange
     ? await enforceTravel(
@@ -584,6 +610,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       )
     : state.travel;
   if (travelDone.length) report.done.travel = travelDone;
+  failedSince('travel', errorsBefore);
 
   // Then undo what is no longer in force.
   for (const u of userPlan?.remove2 ?? []) {
@@ -595,7 +622,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
         applied[u] = { ...rest, level: Math.min(rest.level, 1) as 0 | 1 };
       }
     } catch (e) {
-      report.errors.push(`remove2 ${u}: ${errText(e)}`);
+      fail(`user:${u}`, `remove2 ${u}: ${errText(e)}`);
     }
   }
   for (const u of userPlan?.remove ?? []) {
@@ -604,7 +631,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       report.done.removed.push(u);
       if (!applied[u]?.l2) delete applied[u];
     } catch (e) {
-      report.errors.push(`remove ${u}: ${errText(e)}`);
+      fail(`user:${u}`, `remove ${u}: ${errText(e)}`);
     }
   }
   for (const p of tenantPlan?.restore ?? []) {
@@ -613,7 +640,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       report.done.restored.push(p.id);
       delete policies[p.id];
     } catch (e) {
-      report.errors.push(`restore ${p.id}: ${errText(e)}`);
+      fail('tenant', `restore ${p.id}: ${errText(e)}`);
     }
   }
   if (consent?.action === 'restore') {
@@ -622,7 +649,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
       report.done.consent = 'restored';
       consentRecord = undefined;
     } catch (e) {
-      report.errors.push(`consent restore: ${errText(e)}`);
+      fail('tenant', `consent restore: ${errText(e)}`);
     }
   } else if (consent?.action === 'forget') {
     consentRecord = undefined; // someone gave consent back already
@@ -634,7 +661,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
         report.done.released.push(m);
         delete isolated[m];
       } catch (e) {
-        report.errors.push(`release ${m}: ${errText(e)}`);
+        fail(`user:${isolated[m]?.user}`, `release ${m}: ${errText(e)}`);
       }
     }
   }
@@ -646,11 +673,29 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
   if (changed.length) {
     await audit({ kind: 'enforce', detail: changed.map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : v}`).join(' ') });
   }
-  const before = JSON.stringify([state.applied, state.policies, state.isolated ?? {}, state.consent ?? null, state.countries ?? null, state.travel ?? null]);
-  const after = JSON.stringify([applied, policies, isolated, consentRecord ?? null, countriesNow ?? null, travelNow ?? null]);
+
+  // 5. What became of the commands. Kept as told only when the control plane has got it.
+  const facts: Facts = {
+    failures,
+    unsupported: userPlan?.unsupported ?? [],
+    badIds: [...(userPlan?.badIds ?? []), ...travellers.badIds],
+    protectedUsers: userPlan?.protected ?? [],
+    refusedCountries: refused,
+    hasLevel2,
+    // `missing` may be a policy of the organisation's own that the connector has not been told of (KS_SETUP=off).
+    policiesOff: new Set(notEnforced.filter((p) => p.state !== 'missing').map((p) => p.level)),
+  };
+  const settled = settle(state, facts, now());
+  results.push(...settled.results);
+  for (const x of settled.results) {
+    if (x.result !== 'applied') await audit({ kind: x.result.startsWith('failed:') ? 'error' : 'enforce', seq: x.seq, detail: `outcome ${x.result}` });
+  }
+  const outcomes = (await tell()) ? settled.outcomes : state.outcomes;
+  const before = JSON.stringify([state.outcomes ?? {}, state.applied, state.policies, state.isolated ?? {}, state.consent ?? null, state.countries ?? null, state.travel ?? null]);
+  const after = JSON.stringify([outcomes ?? {}, applied, policies, isolated, consentRecord ?? null, countriesNow ?? null, travelNow ?? null]);
   if (before !== after) {
     try {
-      const { consent: _c, countries: _k, travel: _t, ...rest } = state;
+      const { consent: _c, countries: _k, travel: _t, outcomes: _o, ...rest } = state;
       await d.store.save(
         {
           ...rest,
@@ -660,6 +705,7 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
           ...(consentRecord ? { consent: consentRecord } : {}),
           ...(countriesNow ? { countries: countriesNow } : {}),
           ...(travelNow ? { travel: travelNow } : {}),
+          ...(outcomes && Object.keys(outcomes).length ? { outcomes } : {}),
         },
         etag,
       );
@@ -670,6 +716,12 @@ export async function runCycle(d: CycleDeps): Promise<CycleReport> {
     }
   }
   return finish(report);
+
+  /** Errors added by a part that reports its own (notes are not failures). */
+  function failedSince(target: string, from: number): void {
+    const e = report.errors.slice(from).find((x) => !x.startsWith('note:'));
+    if (e) failures.set(target, failureCode(e));
+  }
 
   /**
    * Country blocks in enforce mode. Returns the country record to keep. A failure is reported and

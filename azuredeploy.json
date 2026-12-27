@@ -226,14 +226,14 @@
     },
     "installVersion": {
       "type": "string",
-      "defaultValue": "v0.7.0",
+      "defaultValue": "v0.8.0",
       "metadata": {
         "description": "Release to install (set by the release, e.g. v0.4.0). Empty: install with scripts/install.sh."
       }
     },
     "installSha256": {
       "type": "string",
-      "defaultValue": "b21e90f8aff403b3a5ecb198b24ac317e06cab838e27f11142fbe4bb71883f8e",
+      "defaultValue": "37718e8bf6fc1c15805d714e4330105577ef7295586902f1a79b7100dfe05416",
       "metadata": {
         "description": "SHA-256 of that release's connector.zip (set by the release). The package is installed only if it matches."
       }
